@@ -4,6 +4,7 @@
 #include "musicdl/downloader.hpp"
 #include "musicdl/history.hpp"
 #include "musicdl/settings.hpp"
+#include "musicdl/system.hpp"
 #include "musicdl/warp.hpp"
 
 #include <iomanip>
@@ -44,13 +45,18 @@ void PrintHeader(const NetworkInfo& net, const AppSettings& settings) {
 void PrintSettingsMenu(AppSettings& settings) {
     while (true) {
         std::cout << "\n--- Settings ---\n"
-                  << "[1] Output directory   : " << settings.output_dir << "\n"
-                  << "[2] Prevent duplicates : " << (settings.prevent_duplicates ? "Enabled" : "Disabled") << "\n"
-                  << "[3] Embed metadata     : " << (settings.embed_metadata ? "Enabled" : "Disabled") << "\n"
-                  << "[4] Embed cover art    : " << (settings.embed_thumbnail ? "Enabled" : "Disabled") << "\n"
-                  << "[5] Max retries        : " << settings.max_retries << "\n"
-                  << "[6] Check dependencies\n"
-                  << "[7] Back\n"
+                  << "[1]  Output directory     : " << settings.output_dir << "\n"
+                  << "[2]  Filename template    : " << settings.filename_template << "\n"
+                  << "[3]  Strip 320k/junk tags : " << (settings.strip_quality_tags ? "Enabled" : "Disabled") << "\n"
+                  << "[4]  Custom Artist tag    : " << (settings.custom_artist.empty() ? "(source default)" : settings.custom_artist) << "\n"
+                  << "[5]  Custom Album tag     : " << (settings.custom_album.empty() ? "(source default)" : settings.custom_album) << "\n"
+                  << "[6]  Prevent duplicates   : " << (settings.prevent_duplicates ? "Enabled" : "Disabled") << "\n"
+                  << "[7]  Embed metadata       : " << (settings.embed_metadata ? "Enabled" : "Disabled") << "\n"
+                  << "[8]  Embed cover art      : " << (settings.embed_thumbnail ? "Enabled" : "Disabled") << "\n"
+                  << "[9]  Auto-start on login  : " << (settings.auto_start ? "Enabled" : "Disabled") << "\n"
+                  << "[10] Background service   : " << (settings.background_service ? "Enabled" : "Disabled") << "\n"
+                  << "[11] Check dependencies\n"
+                  << "[12] Back\n"
                   << "Select option: ";
 
         std::string choice = ReadLineTrimmed();
@@ -60,35 +66,50 @@ void PrintSettingsMenu(AppSettings& settings) {
             if (!dir.empty()) {
                 settings.output_dir = dir;
                 SettingsManager::Save(settings);
-                std::cout << "Saved output directory: " << settings.output_dir << "\n";
             }
         } else if (choice == "2") {
-            settings.prevent_duplicates = !settings.prevent_duplicates;
-            SettingsManager::Save(settings);
+            std::cout << "Enter filename template (e.g. %(title)s or %(artist)s - %(title)s): ";
+            std::string tmpl = ReadLineTrimmed();
+            if (!tmpl.empty()) {
+                settings.filename_template = tmpl;
+                SettingsManager::Save(settings);
+            }
         } else if (choice == "3") {
-            settings.embed_metadata = !settings.embed_metadata;
+            settings.strip_quality_tags = !settings.strip_quality_tags;
             SettingsManager::Save(settings);
         } else if (choice == "4") {
-            settings.embed_thumbnail = !settings.embed_thumbnail;
+            std::cout << "Enter custom artist (leave empty for source default): ";
+            settings.custom_artist = ReadLineTrimmed();
             SettingsManager::Save(settings);
         } else if (choice == "5") {
-            std::cout << "Enter max retries (0-5): ";
-            std::string val = ReadLineTrimmed();
-            try {
-                int r = std::stoi(val);
-                if (r >= 0 && r <= 5) {
-                    settings.max_retries = r;
-                    SettingsManager::Save(settings);
-                }
-            } catch (...) {}
+            std::cout << "Enter custom album (leave empty for source default): ";
+            settings.custom_album = ReadLineTrimmed();
+            SettingsManager::Save(settings);
         } else if (choice == "6") {
+            settings.prevent_duplicates = !settings.prevent_duplicates;
+            SettingsManager::Save(settings);
+        } else if (choice == "7") {
+            settings.embed_metadata = !settings.embed_metadata;
+            SettingsManager::Save(settings);
+        } else if (choice == "8") {
+            settings.embed_thumbnail = !settings.embed_thumbnail;
+            SettingsManager::Save(settings);
+        } else if (choice == "9") {
+            settings.auto_start = !settings.auto_start;
+            SystemIntegration::SetAutoStart(settings.auto_start);
+            SettingsManager::Save(settings);
+        } else if (choice == "10") {
+            settings.background_service = !settings.background_service;
+            SystemIntegration::SetBackgroundService(settings.background_service);
+            SettingsManager::Save(settings);
+        } else if (choice == "11") {
             auto deps = DependencyManager::CheckAll();
             std::cout << "\n--- Dependencies ---\n";
             for (const auto& d : deps) {
                 std::cout << "  " << std::left << std::setw(10) << d.name << " : "
                           << (d.found ? ("Found (" + d.version + ")") : ("Missing - " + d.install_hint)) << "\n";
             }
-        } else if (choice == "7" || choice.empty()) {
+        } else if (choice == "12" || choice.empty()) {
             break;
         }
     }

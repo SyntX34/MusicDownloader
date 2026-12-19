@@ -1,0 +1,5 @@
+add_executable(example_basic_download basic_download.cpp)
+target_link_libraries(example_basic_download PRIVATE musicdl_core)
+
+add_executable(example_batch_and_warp batch_and_warp.cpp)
+target_link_libraries(example_batch_and_warp PRIVATE musicdl_core)

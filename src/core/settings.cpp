@@ -91,6 +91,18 @@ AppSettings SettingsManager::Load() {
             settings.audio_format = val;
         } else if (key == "audio_bitrate_kbps") {
             try { settings.audio_bitrate_kbps = std::stoi(val); } catch (...) {}
+        } else if (key == "filename_template" && !val.empty()) {
+            settings.filename_template = val;
+        } else if (key == "strip_quality_tags") {
+            settings.strip_quality_tags = (val == "1" || val == "true");
+        } else if (key == "custom_artist") {
+            settings.custom_artist = val;
+        } else if (key == "custom_album") {
+            settings.custom_album = val;
+        } else if (key == "custom_genre") {
+            settings.custom_genre = val;
+        } else if (key == "custom_year") {
+            settings.custom_year = val;
         } else if (key == "prevent_duplicates") {
             settings.prevent_duplicates = (val == "1" || val == "true");
         } else if (key == "embed_metadata") {
@@ -101,6 +113,12 @@ AppSettings SettingsManager::Load() {
             try { settings.max_retries = std::stoi(val); } catch (...) {}
         } else if (key == "network_refresh_seconds") {
             try { settings.network_refresh_seconds = std::stoi(val); } catch (...) {}
+        } else if (key == "auto_start") {
+            settings.auto_start = (val == "1" || val == "true");
+        } else if (key == "background_service") {
+            settings.background_service = (val == "1" || val == "true");
+        } else if (key == "require_system_auth") {
+            settings.require_system_auth = (val == "1" || val == "true");
         } else if (key == "theme" && (val == "dark" || val == "light")) {
             settings.theme = val;
         }
@@ -119,11 +137,20 @@ bool SettingsManager::Save(const AppSettings& settings) {
     out << "output_dir=" << settings.output_dir << "\n";
     out << "audio_format=" << settings.audio_format << "\n";
     out << "audio_bitrate_kbps=" << settings.audio_bitrate_kbps << "\n";
+    out << "filename_template=" << settings.filename_template << "\n";
+    out << "strip_quality_tags=" << (settings.strip_quality_tags ? "true" : "false") << "\n";
+    out << "custom_artist=" << settings.custom_artist << "\n";
+    out << "custom_album=" << settings.custom_album << "\n";
+    out << "custom_genre=" << settings.custom_genre << "\n";
+    out << "custom_year=" << settings.custom_year << "\n";
     out << "prevent_duplicates=" << (settings.prevent_duplicates ? "true" : "false") << "\n";
     out << "embed_metadata=" << (settings.embed_metadata ? "true" : "false") << "\n";
     out << "embed_thumbnail=" << (settings.embed_thumbnail ? "true" : "false") << "\n";
     out << "max_retries=" << settings.max_retries << "\n";
     out << "network_refresh_seconds=" << settings.network_refresh_seconds << "\n";
+    out << "auto_start=" << (settings.auto_start ? "true" : "false") << "\n";
+    out << "background_service=" << (settings.background_service ? "true" : "false") << "\n";
+    out << "require_system_auth=" << (settings.require_system_auth ? "true" : "false") << "\n";
     out << "theme=" << settings.theme << "\n";
     return out.good();
 }

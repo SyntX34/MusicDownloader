@@ -4,6 +4,7 @@
 #include "musicdl/dependencies.hpp"
 #include "musicdl/history.hpp"
 #include "musicdl/settings.hpp"
+#include "musicdl/system.hpp"
 #include "musicdl/warp.hpp"
 
 #include <QApplication>
@@ -82,7 +83,7 @@ void MainWindow::SetupUi() {
     title->setObjectName("appTitle");
     side_layout->addWidget(title);
 
-    auto* subtitle = new QLabel(QString("v%1  |  MP3 320 kbps").arg(MUSICDL_VERSION), sidebar);
+    auto* subtitle = new QLabel(QString("v%1  |  by SyntX34").arg(MUSICDL_VERSION), sidebar);
     subtitle->setObjectName("mutedLabel");
     side_layout->addWidget(subtitle);
     side_layout->addSpacing(16);
@@ -289,16 +290,18 @@ QWidget* MainWindow::BuildHistoryPage() {
 }
 
 QWidget* MainWindow::BuildSettingsPage() {
+    auto* scroll = new QScrollArea();
+    scroll->setWidgetResizable(true);
     auto* page = new QWidget();
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(24, 24, 24, 24);
     layout->setSpacing(16);
 
-    auto* header = new QLabel("Settings & Dependencies");
+    auto* header = new QLabel("Settings, Metadata & System");
     header->setObjectName("pageHeader");
     layout->addWidget(header);
 
-    /* General settings card */
+    /* General & Filename/Metadata settings card */
     auto* settings_card = new QFrame();
     settings_card->setObjectName("card");
     auto* form = new QFormLayout(settings_card);
@@ -312,6 +315,35 @@ QWidget* MainWindow::BuildSettingsPage() {
     dir_row->addWidget(output_dir_edit_, 1);
     dir_row->addWidget(browse_btn);
     form->addRow("Output Directory:", dir_row);
+
+    filename_template_edit_ = new QLineEdit(QString::fromStdString(settings_.filename_template));
+    filename_template_edit_->setPlaceholderText("%(title)s  or  %(artist)s - %(title)s");
+    form->addRow("Filename Template:", filename_template_edit_);
+
+    strip_quality_check_ = new QCheckBox("Strip junk quality/video tags (e.g. 320k, Official Video) from titles");
+    strip_quality_check_->setChecked(settings_.strip_quality_tags);
+    form->addRow("", strip_quality_check_);
+
+    bitrate_combo_ = new QComboBox();
+    bitrate_combo_->addItems({"320", "256", "192", "128"});
+    bitrate_combo_->setCurrentText(QString::number(settings_.audio_bitrate_kbps));
+    form->addRow("MP3 Bitrate (kbps):", bitrate_combo_);
+
+    custom_artist_edit_ = new QLineEdit(QString::fromStdString(settings_.custom_artist));
+    custom_artist_edit_->setPlaceholderText("Leave empty to keep original source artist");
+    form->addRow("Override Artist Tag:", custom_artist_edit_);
+
+    custom_album_edit_ = new QLineEdit(QString::fromStdString(settings_.custom_album));
+    custom_album_edit_->setPlaceholderText("Leave empty to keep original source album");
+    form->addRow("Override Album Tag:", custom_album_edit_);
+
+    custom_genre_edit_ = new QLineEdit(QString::fromStdString(settings_.custom_genre));
+    custom_genre_edit_->setPlaceholderText("Optional genre tag");
+    form->addRow("Override Genre Tag:", custom_genre_edit_);
+
+    custom_year_edit_ = new QLineEdit(QString::fromStdString(settings_.custom_year));
+    custom_year_edit_->setPlaceholderText("Optional release year");
+    form->addRow("Override Year Tag:", custom_year_edit_);
 
     theme_combo_ = new QComboBox();
     theme_combo_->addItems({"dark", "light"});
@@ -342,10 +374,23 @@ QWidget* MainWindow::BuildSettingsPage() {
     refresh_spin_->setValue(settings_.network_refresh_seconds);
     form->addRow("Network Auto-Refresh:", refresh_spin_);
 
-    auto* quality_note = new QLabel("Audio output defaults to MP3 at 320 kbps. Note: transcoding lower-bitrate source streams to 320 kbps does not increase their original audio quality.");
+    /* System startup, service & auth controls */
+    auto_start_check_ = new QCheckBox("Launch MusicDownloader automatically on system login");
+    auto_start_check_->setChecked(settings_.auto_start || SystemIntegration::IsAutoStartEnabled());
+    form->addRow("System Startup:", auto_start_check_);
+
+    bg_service_check_ = new QCheckBox("Enable user-level background service mode (minimized startup)");
+    bg_service_check_->setChecked(settings_.background_service || SystemIntegration::IsBackgroundServiceEnabled());
+    form->addRow("Background Service:", bg_service_check_);
+
+    sys_auth_check_ = new QCheckBox("Require OS user authentication before saving protected settings");
+    sys_auth_check_->setChecked(settings_.require_system_auth);
+    form->addRow("System Auth:", sys_auth_check_);
+
+    auto* quality_note = new QLabel("Audio output defaults to MP3 at 320 kbps. Transcoding lower-bitrate source streams to 320 kbps does not increase their original audio quality.");
     quality_note->setObjectName("mutedLabel");
     quality_note->setWordWrap(true);
-    form->addRow("Audio Quality:", quality_note);
+    form->addRow("Audio Note:", quality_note);
 
     auto* save_btn = new QPushButton("Save Settings");
     save_btn->setObjectName("primaryButton");
@@ -384,9 +429,14 @@ QWidget* MainWindow::BuildSettingsPage() {
     dep_layout->addRow("", dep_btns);
 
     layout->addWidget(dep_card);
+
+    auto* copyright = new QLabel("Developed by SyntX34  |  Copyright (C) 2026 SyntX34  |  MIT License");
+    copyright->setObjectName("mutedLabel");
+    layout->addWidget(copyright);
     layout->addStretch();
 
-    return page;
+    scroll->setWidget(page);
+    return scroll;
 }
 
 void MainWindow::SwitchPage(int index) {
@@ -576,13 +626,36 @@ void MainWindow::HandleBrowseOutputDir() {
 }
 
 void MainWindow::HandleSaveSettings() {
+    if (settings_.require_system_auth) {
+        if (!SystemIntegration::AuthenticateUser("Confirm your identity to update MusicDownloader settings.")) {
+            QMessageBox::warning(this, "Authentication Required", "Settings were not saved because authentication was cancelled.");
+            return;
+        }
+    }
+
     settings_.output_dir = output_dir_edit_->text().trimmed().toStdString();
+    settings_.filename_template = filename_template_edit_->text().trimmed().toStdString();
+    if (settings_.filename_template.empty()) {
+        settings_.filename_template = "%(title)s";
+    }
+    settings_.strip_quality_tags = strip_quality_check_->isChecked();
+    settings_.audio_bitrate_kbps = bitrate_combo_->currentText().toInt();
+    settings_.custom_artist = custom_artist_edit_->text().trimmed().toStdString();
+    settings_.custom_album = custom_album_edit_->text().trimmed().toStdString();
+    settings_.custom_genre = custom_genre_edit_->text().trimmed().toStdString();
+    settings_.custom_year = custom_year_edit_->text().trimmed().toStdString();
     settings_.prevent_duplicates = dup_check_->isChecked();
     settings_.embed_metadata = meta_check_->isChecked();
     settings_.embed_thumbnail = thumb_check_->isChecked();
     settings_.max_retries = retries_spin_->value();
     settings_.network_refresh_seconds = refresh_spin_->value();
+    settings_.auto_start = auto_start_check_->isChecked();
+    settings_.background_service = bg_service_check_->isChecked();
+    settings_.require_system_auth = sys_auth_check_->isChecked();
     settings_.theme = theme_combo_->currentText().toStdString();
+
+    SystemIntegration::SetAutoStart(settings_.auto_start);
+    SystemIntegration::SetBackgroundService(settings_.background_service);
 
     SettingsManager::Save(settings_);
     downloader_->UpdateSettings(settings_);
@@ -593,7 +666,7 @@ void MainWindow::HandleSaveSettings() {
         net_timer_->stop();
     }
 
-    QMessageBox::information(this, "Settings Saved", "Your settings have been saved.");
+    QMessageBox::information(this, "Settings Saved", "Your settings and system preferences have been saved.");
 }
 
 void MainWindow::RefreshDependencies() {

@@ -465,7 +465,11 @@ void Downloader::ProcessTask(uint64_t task_id) {
         task.title = resolved_title;
     }
 
-    std::string out_template = (std::filesystem::u8path(task.output_dir) / "%(title)s.%(ext)s").u8string();
+    std::string tmpl = cfg.filename_template.empty() ? "%(title)s" : cfg.filename_template;
+    if (tmpl.find(".%(ext)s") == std::string::npos) {
+        tmpl += ".%(ext)s";
+    }
+    std::string out_template = (std::filesystem::u8path(task.output_dir) / tmpl).u8string();
     std::vector<std::string> args = {
         "-x",
         "--audio-format", cfg.audio_format,
@@ -477,6 +481,13 @@ void Downloader::ProcessTask(uint64_t task_id) {
         "download:MUSICDL_PROGRESS|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._total_bytes_str)s|%(progress._eta_str)s|%(info.title)s",
         "-o", out_template
     };
+
+    if (cfg.strip_quality_tags) {
+        args.push_back("--replace-in-metadata");
+        args.push_back("title");
+        args.push_back("(?i)\\s*[\\(\\[](320k|320kbps|128k|256k|mp3|hq|hd|official\\s+(music\\s+)?video|official\\s+audio|lyrics?|audio)[\\)\\]]");
+        args.push_back("");
+    }
 
     if (task.is_playlist) {
         args.push_back("--yes-playlist");
@@ -490,6 +501,25 @@ void Downloader::ProcessTask(uint64_t task_id) {
     if (cfg.embed_thumbnail) {
         args.push_back("--embed-thumbnail");
     }
+
+    std::string ff_meta;
+    auto append_meta = [&](const std::string& key, const std::string& val) {
+        if (!val.empty()) {
+            if (!ff_meta.empty()) {
+                ff_meta += " ";
+            }
+            ff_meta += "-metadata " + key + "=\"" + val + "\"";
+        }
+    };
+    append_meta("artist", cfg.custom_artist);
+    append_meta("album", cfg.custom_album);
+    append_meta("genre", cfg.custom_genre);
+    append_meta("date", cfg.custom_year);
+    if (!ff_meta.empty()) {
+        args.push_back("--postprocessor-args");
+        args.push_back("Metadata:" + ff_meta);
+    }
+
     if (cfg.prevent_duplicates) {
         args.push_back("--download-archive");
         args.push_back(SettingsManager::GetArchivePath());

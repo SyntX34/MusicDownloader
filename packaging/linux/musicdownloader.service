@@ -1,0 +1,11 @@
+[Unit]
+Description=MusicDownloader Background Service (SyntX34)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/musicdl-gui --minimized
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

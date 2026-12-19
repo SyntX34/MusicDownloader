@@ -11,6 +11,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(BUILD_CLI "Build the command-line interface (musicdl)" ON)
 option(BUILD_GUI "Build the Qt desktop GUI (musicdl-gui)" ON)
+option(BUILD_EXAMPLES "Build C++ API usage examples" OFF)
 
 find_package(Threads REQUIRED)
 
@@ -22,6 +23,7 @@ add_library(musicdl_core STATIC
     src/core/network.cpp
     src/core/warp.cpp
     src/core/downloader.cpp
+    src/core/system.cpp
 )
 
 target_include_directories(musicdl_core PUBLIC
@@ -36,7 +38,7 @@ target_link_libraries(musicdl_core PUBLIC Threads::Threads)
 
 if(WIN32)
     target_compile_definitions(musicdl_core PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(musicdl_core PRIVATE winhttp shell32)
+    target_link_libraries(musicdl_core PRIVATE winhttp shell32 credui ole32 advapi32)
 else()
     find_package(CURL QUIET)
     if(CURL_FOUND)
@@ -52,15 +54,23 @@ else()
 endif()
 
 if(BUILD_CLI)
-    add_executable(musicdl
+    set(CLI_SOURCES
         src/cli/main.cpp
         src/cli/menu.cpp
     )
+    if(WIN32)
+        list(APPEND CLI_SOURCES resources/app.rc)
+    endif()
+    add_executable(musicdl ${CLI_SOURCES})
     target_link_libraries(musicdl PRIVATE musicdl_core)
     if(WIN32)
         target_compile_definitions(musicdl PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     endif()
     install(TARGETS musicdl RUNTIME DESTINATION bin)
+endif()
+
+if(BUILD_EXAMPLES)
+    add_subdirectory(examples)
 endif()
 
 if(BUILD_GUI)
@@ -91,7 +101,7 @@ if(BUILD_GUI)
     )
 
     if(WIN32)
-        add_executable(musicdl-gui WIN32 ${GUI_SOURCES})
+        add_executable(musicdl-gui WIN32 ${GUI_SOURCES} resources/app.rc)
     elseif(APPLE)
         add_executable(musicdl-gui MACOSX_BUNDLE ${GUI_SOURCES})
         set_target_properties(musicdl-gui PROPERTIES

@@ -95,11 +95,21 @@ private:
 
     /* Settings page */
     QLineEdit* output_dir_edit_ = nullptr;
+    QLineEdit* filename_template_edit_ = nullptr;
+    QCheckBox* strip_quality_check_ = nullptr;
+    QLineEdit* custom_artist_edit_ = nullptr;
+    QLineEdit* custom_album_edit_ = nullptr;
+    QLineEdit* custom_genre_edit_ = nullptr;
+    QLineEdit* custom_year_edit_ = nullptr;
+    QComboBox* bitrate_combo_ = nullptr;
     QCheckBox* dup_check_ = nullptr;
     QCheckBox* meta_check_ = nullptr;
     QCheckBox* thumb_check_ = nullptr;
     QSpinBox* retries_spin_ = nullptr;
     QSpinBox* refresh_spin_ = nullptr;
+    QCheckBox* auto_start_check_ = nullptr;
+    QCheckBox* bg_service_check_ = nullptr;
+    QCheckBox* sys_auth_check_ = nullptr;
     QComboBox* theme_combo_ = nullptr;
     QLabel* dep_ytdlp_label_ = nullptr;
     QLabel* dep_ffmpeg_label_ = nullptr;

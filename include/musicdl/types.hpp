@@ -71,11 +71,20 @@ struct AppSettings {
     std::string output_dir = "./Music";
     std::string audio_format = "mp3";
     int audio_bitrate_kbps = 320;
+    std::string filename_template = "%(title)s";
+    bool strip_quality_tags = true;
+    std::string custom_artist;
+    std::string custom_album;
+    std::string custom_genre;
+    std::string custom_year;
     bool prevent_duplicates = true;
     bool embed_metadata = true;
     bool embed_thumbnail = true;
     int max_retries = 2;
     int network_refresh_seconds = 60;
+    bool auto_start = false;
+    bool background_service = false;
+    bool require_system_auth = false;
     std::string theme = "dark";
 };
 

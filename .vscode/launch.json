@@ -1,0 +1,29 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug CLI (musicdl)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build-cli/musicdl${command:cmake.launchTargetPath}",
+      "args": ["--help"],
+      "stopAtEntry": false,
+      "cwd": "${workspaceFolder}",
+      "environment": [],
+      "externalConsole": false,
+      "MIMode": "gdb"
+    },
+    {
+      "name": "Debug GUI (musicdl-gui)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/musicdl-gui",
+      "args": [],
+      "stopAtEntry": false,
+      "cwd": "${workspaceFolder}",
+      "environment": [],
+      "externalConsole": false,
+      "MIMode": "gdb"
+    }
+  ]
+}

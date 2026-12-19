@@ -97,11 +97,53 @@ cmake --build build-macos-universal -j$(sysctl -n hw.ncpu)
 - **FFmpeg on 32-bit:** Official 32-bit Windows/Linux FFmpeg builds are increasingly rare; users on 32-bit systems should install FFmpeg from their distribution's 32-bit repository or archived 32-bit builds.
 - **macOS:** Modern macOS versions dropped 32-bit support; Intel (`x86_64`) and Apple Silicon (`arm64`) 64-bit builds are supported.
 
-## Packaging
+## Clean Filenames & Metadata Controls
 
-- **Windows:** Run `windeployqt build-win64/Release/musicdl-gui.exe` to bundle Qt DLLs alongside `musicdl.exe` and `musicdl-gui.exe`, then zip the folder.
-- **Linux:** Package `musicdl` and `musicdl-gui` into a tarball or use `linuxdeployqt` to create an AppImage.
+Unlike downloader apps that pollute filenames with `320k`, `[320kbps]`, or `(Official Video)` suffixes, MusicDownloader gives you full control in both the GUI **Settings** page and CLI settings menu:
+
+- **Filename Template:** Defaults to `%(title)s` (produces clean `Song Name.mp3`). Customize with any `yt-dlp` field such as `%(artist)s - %(title)s` or `%(album)s/%(title)s`.
+- **Strip Quality & Video Junk Tags:** Enabled by default (`strip_quality_tags=true`) to strip `(320k)`, `[320kbps]`, `(Official Video)`, `(Official Audio)`, `[HQ]`, etc. from track titles.
+- **Custom Metadata Overrides:** Optionally override `Artist`, `Album`, `Genre`, and `Year` ID3 tags per configuration, or leave them empty to preserve the original source metadata and cover artwork.
+
+## System Startup, Background Service & Auth
+
+All system integration features are user-scoped (no administrator privileges required) and configurable directly inside the GUI **Settings** page:
+
+- **Auto-Start on Login:** Registers in `HKCU\...\Run` (Windows), `~/.config/autostart/musicdownloader.desktop` (Linux), or `~/Library/LaunchAgents/com.syntx34.musicdownloader.plist` (macOS).
+- **User Background Service:** Launches minimized (`--minimized`) or installs a user-level systemd unit (`packaging/linux/musicdownloader.service`).
+- **System Authentication:** Optional OS-level user credential verification (`CredUIPromptForWindowsCredentialsW` on Windows) before modifying protected settings.
+
+## C++17 Public API & Examples
+
+Link against `musicdl_core` and include `<musicdl/api.hpp>` to embed the downloader, WARP detector, and settings manager in your own C++17 application.
+
+Build the included examples:
+
+```bash
+cmake -S . -B build-cli -DCMAKE_BUILD_TYPE=Release -DBUILD_GUI=OFF -DBUILD_EXAMPLES=ON
+cmake --build build-cli --parallel
+```
+
+Included examples in `examples/`:
+- [`examples/basic_download.cpp`](examples/basic_download.cpp) — Single-track download with custom filename template (`%(artist)s - %(title)s`), clean title stripping, custom album metadata, and live progress callback.
+- [`examples/batch_and_warp.cpp`](examples/batch_and_warp.cpp) — Dependency checks, Cloudflare WARP / IP inspection, and batch multi-URL queueing.
+
+## Packaging & Windows `.exe` Installer
+
+- **Windows `.exe` Installer (Inno Setup):**
+  1. Build `musicdl.exe` and `musicdl-gui.exe` (both embed `resources/app.rc` with the `SyntX34` developer/copyright metadata and `resources/icons/app_icon.ico`).
+  2. Run `windeployqt` on `musicdl-gui.exe` and place binaries in `dist/windows-x64/`.
+  3. Compile [`installer/windows/MusicDownloader.iss`](installer/windows/MusicDownloader.iss) with Inno Setup (`iscc installer/windows/MusicDownloader.iss`) to generate `dist/installer/MusicDownloader-Setup-1.0.0.exe`.
+- **Linux:** Package `musicdl` and `musicdl-gui` into a tarball or AppImage, and optionally install [`packaging/linux/musicdownloader.service`](packaging/linux/musicdownloader.service) to `~/.config/systemd/user/`.
 - **macOS:** Run `macdeployqt build-macos/musicdl-gui.app -dmg` to produce a distributable `.dmg`.
+
+## VS Code Workspace
+
+This repository includes ready-to-use VS Code workspace files under `.vscode/`:
+- `settings.json` — C++17 defaults and save-safety (`editor.formatOnSave: false`).
+- `extensions.json` — Recommended C++, CMake, Qt, and Git extensions.
+- `tasks.json` — One-click CMake configure & build tasks for CLI + Examples and Full GUI.
+- `launch.json` & `c_cpp_properties.json` — Debugger and IntelliSense configurations.
 
 ## Usage Examples
 
@@ -129,6 +171,7 @@ musicdl --help
 musicdl-gui
 ```
 
-## License
+## Developer & License
 
-Released under the [MIT License](LICENSE).
+Developed by **SyntX34**.  
+Copyright (C) 2026 SyntX34. Released under the [MIT License](LICENSE).

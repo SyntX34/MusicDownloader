@@ -1,0 +1,64 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "CMake: Configure CLI (Release)",
+      "type": "shell",
+      "command": "cmake",
+      "args": [
+        "-S", "${workspaceFolder}",
+        "-B", "${workspaceFolder}/build-cli",
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DBUILD_CLI=ON",
+        "-DBUILD_GUI=OFF",
+        "-DBUILD_EXAMPLES=ON"
+      ],
+      "group": "build",
+      "problemMatcher": ["$gcc", "$msCompile"]
+    },
+    {
+      "label": "CMake: Build CLI + Examples",
+      "type": "shell",
+      "command": "cmake",
+      "args": [
+        "--build", "${workspaceFolder}/build-cli",
+        "--config", "Release",
+        "--parallel"
+      ],
+      "dependsOn": ["CMake: Configure CLI (Release)"],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": ["$gcc", "$msCompile"]
+    },
+    {
+      "label": "CMake: Configure Full (CLI + Qt GUI)",
+      "type": "shell",
+      "command": "cmake",
+      "args": [
+        "-S", "${workspaceFolder}",
+        "-B", "${workspaceFolder}/build",
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DBUILD_CLI=ON",
+        "-DBUILD_GUI=ON",
+        "-DBUILD_EXAMPLES=ON"
+      ],
+      "group": "build",
+      "problemMatcher": ["$gcc", "$msCompile"]
+    },
+    {
+      "label": "CMake: Build Full (CLI + Qt GUI)",
+      "type": "shell",
+      "command": "cmake",
+      "args": [
+        "--build", "${workspaceFolder}/build",
+        "--config", "Release",
+        "--parallel"
+      ],
+      "dependsOn": ["CMake: Configure Full (CLI + Qt GUI)"],
+      "group": "build",
+      "problemMatcher": ["$gcc", "$msCompile"]
+    }
+  ]
+}
