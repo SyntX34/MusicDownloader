@@ -52,6 +52,26 @@ std::string SettingsManager::GetConfigDir() {
     return base.u8string();
 }
 
+std::string SettingsManager::GetDefaultMusicDir() {
+    std::filesystem::path base;
+#ifdef _WIN32
+    const char* userprofile = std::getenv("USERPROFILE");
+    if (userprofile && *userprofile) {
+        base = std::filesystem::path(userprofile) / "Music" / "MusicDownloader";
+    } else {
+        base = std::filesystem::current_path() / "Music";
+    }
+#else
+    const char* home = std::getenv("HOME");
+    if (home && *home) {
+        base = std::filesystem::path(home) / "Music" / "MusicDownloader";
+    } else {
+        base = std::filesystem::current_path() / "Music";
+    }
+#endif
+    return base.u8string();
+}
+
 std::string SettingsManager::GetSettingsPath() {
     return (std::filesystem::u8path(GetConfigDir()) / "settings.ini").u8string();
 }
@@ -66,6 +86,7 @@ std::string SettingsManager::GetArchivePath() {
 
 AppSettings SettingsManager::Load() {
     AppSettings settings;
+    settings.output_dir = GetDefaultMusicDir();
     std::ifstream in(std::filesystem::u8path(GetSettingsPath()));
     if (!in.is_open()) {
         EnsureOutputDirectory(settings.output_dir);
@@ -129,7 +150,8 @@ AppSettings SettingsManager::Load() {
 }
 
 bool SettingsManager::Save(const AppSettings& settings) {
-    EnsureOutputDirectory(settings.output_dir);
+    std::string dir = settings.output_dir;
+    EnsureOutputDirectory(dir);
     std::ofstream out(std::filesystem::u8path(GetSettingsPath()), std::ios::trunc);
     if (!out.is_open()) {
         return false;
@@ -155,16 +177,41 @@ bool SettingsManager::Save(const AppSettings& settings) {
     return out.good();
 }
 
-bool SettingsManager::EnsureOutputDirectory(const std::string& path) {
-    if (path.empty()) {
-        return false;
+bool SettingsManager::EnsureOutputDirectory(std::string& path) {
+    auto try_create_writable = [](const std::string& candidate) -> bool {
+        if (candidate.empty()) {
+            return false;
+        }
+        std::error_code ec;
+        std::filesystem::path dir = std::filesystem::u8path(candidate);
+        if (!std::filesystem::exists(dir, ec)) {
+            std::filesystem::create_directories(dir, ec);
+        }
+        if (!std::filesystem::is_directory(dir, ec)) {
+            return false;
+        }
+        /* Verify directory is actually writable (handles Program Files / read-only cwd). */
+        auto probe = dir / ".musicdl_write_test";
+        std::ofstream test(probe, std::ios::trunc);
+        if (!test.is_open()) {
+            return false;
+        }
+        test.close();
+        std::filesystem::remove(probe, ec);
+        return true;
+    };
+
+    if (try_create_writable(path)) {
+        return true;
     }
-    std::error_code ec;
-    std::filesystem::path dir = std::filesystem::u8path(path);
-    if (std::filesystem::exists(dir, ec)) {
-        return std::filesystem::is_directory(dir, ec);
+
+    /* Fallback to user's Music/MusicDownloader directory if relative or protected path fails. */
+    std::string fallback = GetDefaultMusicDir();
+    if (fallback != path && try_create_writable(fallback)) {
+        path = fallback;
+        return true;
     }
-    return std::filesystem::create_directories(dir, ec);
+    return false;
 }
 
 } /* namespace musicdl */

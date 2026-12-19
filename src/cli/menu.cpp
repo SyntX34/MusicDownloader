@@ -223,11 +223,21 @@ int CliApp::RunInteractive() {
             std::istringstream iss(input);
             std::vector<std::string> urls;
             std::string u;
+            bool has_list_param = false;
             while (iss >> u) {
+                if (u.find("list=") != std::string::npos) {
+                    has_list_param = true;
+                }
                 urls.push_back(u);
             }
             if (!urls.empty()) {
-                RunDownload(urls, false, settings.output_dir);
+                bool download_playlist = false;
+                if (has_list_param) {
+                    std::cout << "URL contains a playlist parameter. Download [1] Single track only or [2] Entire playlist? (default 1): ";
+                    std::string mode = ReadLineTrimmed();
+                    download_playlist = (mode == "2");
+                }
+                RunDownload(urls, download_playlist, settings.output_dir);
             }
         } else if (choice == "2") {
             std::cout << "Enter playlist URL: ";

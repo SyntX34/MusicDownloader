@@ -3,8 +3,8 @@
 IDI_APP_ICON ICON "icons/app_icon.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,2,0,0
- PRODUCTVERSION 1,2,0,0
+ FILEVERSION 1,3,0,0
+ PRODUCTVERSION 1,3,0,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -17,12 +17,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "SyntX34\0"
             VALUE "FileDescription",  "MusicDownloader - Cross-Platform Audio Downloader\0"
-            VALUE "FileVersion",      "1.2.0.0\0"
+            VALUE "FileVersion",      "1.3.0.0\0"
             VALUE "InternalName",     "MusicDownloader\0"
             VALUE "LegalCopyright",   "Copyright (C) 2026 SyntX34. All rights reserved.\0"
             VALUE "OriginalFilename", "musicdl.exe\0"
             VALUE "ProductName",      "MusicDownloader\0"
-            VALUE "ProductVersion",   "1.2.0\0"
+            VALUE "ProductVersion",   "1.3.0\0"
             VALUE "Comments",         "Developed by SyntX34\0"
         END
     END
