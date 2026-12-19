@@ -39,6 +39,7 @@ struct DependencyInfo {
     bool found = false;
     std::string path;
     std::string version;
+    std::string install_source;
     std::string install_hint;
 };
 
