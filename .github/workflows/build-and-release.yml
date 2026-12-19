@@ -262,15 +262,18 @@ jobs:
           RANGE="${PREV_TAG:+${PREV_TAG}..}HEAD"
           REPO="${{ github.repository }}"
 
+          mapfile -t COMMITS < <(git log "$RANGE" --format="%H")
+
           {
             echo "## Changes in this Release"
             echo ""
-            git log "$RANGE" --pretty=format:"%H" | while read -r full; do
+            for full in "${COMMITS[@]}"; do
+              [ -z "$full" ] && continue
               short=$(git rev-parse --short "$full")
               subject=$(git show -s --format="%s" "$full")
               author_name=$(git show -s --format="%an" "$full")
 
-              login=$(gh api "repos/${REPO}/commits/${full}" --jq '.author.login // empty' 2>/dev/null || true)
+              login=$(gh api "repos/${REPO}/commits/${full}" --jq '.author.login // empty' </dev/null 2>/dev/null || true)
               if [ -n "$login" ]; then
                 author_link="[@${login}](https://github.com/${login})"
               else
@@ -281,12 +284,12 @@ jobs:
 
               body=$(git show -s --format="%b" "$full")
               if [ -n "$body" ]; then
-                echo "$body" | while IFS= read -r line; do
+                while IFS= read -r line; do
                   trimmed=$(echo "$line" | sed 's/^[[:space:]]*//')
                   if [[ "$trimmed" == "- "* || "$trimmed" == "* "* ]]; then
                     echo "    * ${trimmed:2}"
                   fi
-                done
+                done <<< "$body"
               fi
             done
 
@@ -295,6 +298,7 @@ jobs:
               echo "**Full Changelog**: https://github.com/${REPO}/compare/${PREV_TAG}...${{ steps.version_step.outputs.tag }}"
             fi
           } > release_notes.md
+          cat release_notes.md
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
