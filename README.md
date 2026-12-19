@@ -113,9 +113,44 @@ All system integration features are user-scoped (no administrator privileges req
 - **User Background Service:** Launches minimized (`--minimized`) or installs a user-level systemd unit (`packaging/linux/musicdownloader.service`).
 - **System Authentication:** Optional OS-level user credential verification (`CredUIPromptForWindowsCredentialsW` on Windows) before modifying protected settings.
 
+## Process Viewer & Memory Management
+
+The Qt GUI includes a built-in **Process Viewer** page showing live per-second metrics for `MusicDownloader` and any active helper processes (`yt-dlp`, `ffmpeg`):
+- Private memory, working set (in RAM with shared), CPU %, thread count, handles, commit size, peak RAM, and uptime.
+- Live 1-minute Memory and CPU sparkline graphs using fixed-size 60-sample ring buffers (strictly bounded memory, zero leaks).
+- **Free unused memory** button (plus automatic idle trimming) to hand unused heap/working-set pages back to the OS (`EmptyWorkingSet` / `_heapmin` on Windows, `malloc_trim` on Linux).
+
 ## C++17 Public API & Examples
 
-Link against `musicdl_core` and include `<musicdl/api.hpp>` to embed the downloader, WARP detector, and settings manager in your own C++17 application.
+Link against `musicdl_core` and include `<musicdl/api.hpp>` to embed the downloader, WARP detector, process monitor, and settings manager in your own C++17 application.
+
+```cpp
+#include "musicdl/api.hpp"
+#include <iostream>
+
+int main() {
+    musicdl::AppSettings settings = musicdl::SettingsManager::Load();
+    settings.output_dir = "./Music";
+    settings.filename_template = "%(artist)s - %(title)s";
+    settings.strip_quality_tags = true;   /* No "320k" or "(Official Video)" junk */
+    settings.custom_album = "My Playlist";
+
+    musicdl::NetworkInfo net = musicdl::WarpDetector::InspectNetwork();
+    std::cout << "WARP: " << musicdl::WarpStatusToString(net.warp_status)
+              << " | IPv4: " << net.ipv4 << "\n";
+
+    musicdl::Downloader downloader(settings);
+    downloader.SetTaskCallback([](const musicdl::DownloadTask& task) {
+        if (task.status == musicdl::DownloadStatus::Completed) {
+            std::cout << "Done: " << task.title << "\n";
+        }
+    });
+
+    downloader.Enqueue("https://www.youtube.com/watch?v=dQw4w9WgXcQ", false);
+    downloader.WaitUntilIdle();
+    return 0;
+}
+```
 
 Build the included examples:
 

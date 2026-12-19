@@ -3,6 +3,7 @@
 
 #include "musicdl/dependencies.hpp"
 #include "musicdl/history.hpp"
+#include "musicdl/process_monitor.hpp"
 #include "musicdl/settings.hpp"
 #include "musicdl/system.hpp"
 #include "musicdl/warp.hpp"
@@ -55,6 +56,18 @@ MainWindow::MainWindow(QWidget* parent)
         net_timer_->start(settings_.network_refresh_seconds * 1000);
     }
 
+    proc_timer_ = new QTimer(this);
+    connect(proc_timer_, &QTimer::timeout, this, &MainWindow::HandleRefreshProcessViewer);
+
+    /* Automatically trim unused working-set memory every 5 minutes when idle. */
+    idle_trim_timer_ = new QTimer(this);
+    connect(idle_trim_timer_, &QTimer::timeout, this, [this]() {
+        if (!downloader_->HasActiveTasks()) {
+            ProcessMonitor::FreeUnusedMemory();
+        }
+    });
+    idle_trim_timer_->start(5 * 60 * 1000);
+
     RefreshHistoryTable();
     RefreshDependencies();
     HandleRefreshNetwork();
@@ -101,6 +114,7 @@ void MainWindow::SetupUi() {
     nav_network_ = make_nav("Network & WARP", 1);
     nav_history_ = make_nav("History", 2);
     nav_settings_ = make_nav("Settings", 3);
+    nav_process_ = make_nav("Process Viewer", 4);
 
     side_layout->addStretch();
 
@@ -117,6 +131,7 @@ void MainWindow::SetupUi() {
     pages_->addWidget(BuildNetworkPage());
     pages_->addWidget(BuildHistoryPage());
     pages_->addWidget(BuildSettingsPage());
+    pages_->addWidget(BuildProcessPage());
     root->addWidget(pages_, 1);
 
     SwitchPage(0);
@@ -441,11 +456,20 @@ QWidget* MainWindow::BuildSettingsPage() {
 
 void MainWindow::SwitchPage(int index) {
     pages_->setCurrentIndex(index);
-    QPushButton* btns[] = {nav_downloads_, nav_network_, nav_history_, nav_settings_};
-    for (int i = 0; i < 4; ++i) {
+    QPushButton* btns[] = {nav_downloads_, nav_network_, nav_history_, nav_settings_, nav_process_};
+    for (int i = 0; i < 5; ++i) {
         btns[i]->setProperty("active", i == index);
         btns[i]->style()->unpolish(btns[i]);
         btns[i]->style()->polish(btns[i]);
+    }
+
+    if (proc_timer_) {
+        if (index == 4) {
+            HandleRefreshProcessViewer();
+            proc_timer_->start(1000);
+        } else {
+            proc_timer_->stop();
+        }
     }
 }
 
@@ -709,6 +733,176 @@ void MainWindow::HandleUpdateYtDlp() {
                    : "Failed to update yt-dlp. Ensure yt-dlp is installed and writable.");
         }, Qt::QueuedConnection);
     }).detach();
+}
+
+QWidget* MainWindow::BuildProcessPage() {
+    auto* scroll = new QScrollArea();
+    scroll->setWidgetResizable(true);
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(24, 24, 24, 24);
+    layout->setSpacing(16);
+
+    auto* header = new QLabel("Process Viewer");
+    header->setObjectName("pageHeader");
+    layout->addWidget(header);
+
+    auto* sub = new QLabel("What MusicDownloader is using right now: its own process and any helpers it has started. Updated every second while this page is open.");
+    sub->setObjectName("mutedLabel");
+    sub->setWordWrap(true);
+    layout->addWidget(sub);
+
+    /* 4 summary stat cards */
+    auto* stats_row = new QHBoxLayout();
+    stats_row->setSpacing(12);
+    auto make_stat_card = [&](const QString& caption, QLabel*& value_out) {
+        auto* card = new QFrame();
+        card->setObjectName("card");
+        auto* vbox = new QVBoxLayout(card);
+        vbox->setContentsMargins(16, 14, 16, 14);
+        vbox->setSpacing(4);
+
+        value_out = new QLabel("...");
+        value_out->setStyleSheet("font-size: 20px; font-weight: 700;");
+        auto* lbl = new QLabel(caption);
+        lbl->setObjectName("mutedLabel");
+        vbox->addWidget(value_out);
+        vbox->addWidget(lbl);
+        stats_row->addWidget(card, 1);
+    };
+
+    make_stat_card("Memory", proc_mem_card_);
+    make_stat_card("In RAM, with shared", proc_ram_card_);
+    make_stat_card("Processor", proc_cpu_card_);
+    make_stat_card("Threads", proc_threads_card_);
+    layout->addLayout(stats_row);
+
+    /* 2 live 1-minute sparkline graphs */
+    auto* graphs_row = new QHBoxLayout();
+    graphs_row->setSpacing(12);
+    proc_mem_graph_ = new MetricGraphWidget("Memory, last minute", "MB", QColor("#6366f1"), page);
+    proc_mem_graph_->SetCeiling(50.0);
+    proc_cpu_graph_ = new MetricGraphWidget("Processor, last minute", "%", QColor("#10b981"), page);
+    proc_cpu_graph_->SetCeiling(25.0);
+    graphs_row->addWidget(proc_mem_graph_, 1);
+    graphs_row->addWidget(proc_cpu_graph_, 1);
+    layout->addLayout(graphs_row);
+
+    /* Processes table */
+    auto* proc_hdr = new QLabel("Processes");
+    proc_hdr->setStyleSheet("font-size: 15px; font-weight: 600;");
+    layout->addWidget(proc_hdr);
+
+    proc_table_ = new QTableWidget(0, 5);
+    proc_table_->setHorizontalHeaderLabels({"Name", "PID", "Processor", "Memory", "Threads"});
+    proc_table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    proc_table_->setAlternatingRowColors(true);
+    proc_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    proc_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    proc_table_->setMaximumHeight(160);
+    layout->addWidget(proc_table_);
+
+    /* Detailed metrics card */
+    auto* detail_hdr = new QLabel("MusicDownloader in detail");
+    detail_hdr->setStyleSheet("font-size: 15px; font-weight: 600;");
+    layout->addWidget(detail_hdr);
+
+    auto* detail_card = new QFrame();
+    detail_card->setObjectName("card");
+    auto* detail_form = new QFormLayout(detail_card);
+    detail_form->setContentsMargins(20, 16, 20, 16);
+    detail_form->setSpacing(10);
+
+    proc_commit_val_ = new QLabel("...");
+    proc_peak_val_ = new QLabel("...");
+    proc_cputime_val_ = new QLabel("...");
+    proc_handles_val_ = new QLabel("...");
+    proc_uptime_val_ = new QLabel("...");
+
+    detail_form->addRow("Reserved memory (commit):", proc_commit_val_);
+    detail_form->addRow("Most in RAM since it started:", proc_peak_val_);
+    detail_form->addRow("Processor time used:", proc_cputime_val_);
+    detail_form->addRow("Handles:", proc_handles_val_);
+    detail_form->addRow("Running for:", proc_uptime_val_);
+    layout->addWidget(detail_card);
+
+    /* Free unused memory action */
+    auto* free_row = new QHBoxLayout();
+    auto* free_btn = new QPushButton("Free unused memory");
+    connect(free_btn, &QPushButton::clicked, this, &MainWindow::HandleFreeUnusedMemory);
+    free_row->addWidget(free_btn);
+    proc_free_status_ = new QLabel("");
+    proc_free_status_->setObjectName("mutedLabel");
+    free_row->addWidget(proc_free_status_);
+    free_row->addStretch();
+    layout->addLayout(free_row);
+
+    auto* free_note = new QLabel("Hands memory MusicDownloader isn't using back to the OS. MusicDownloader also does this by itself when it has been quiet for a while.");
+    free_note->setObjectName("mutedLabel");
+    free_note->setWordWrap(true);
+    layout->addWidget(free_note);
+    layout->addStretch();
+
+    scroll->setWidget(page);
+    return scroll;
+}
+
+void MainWindow::HandleRefreshProcessViewer() {
+    auto format_mb = [](uint64_t bytes) {
+        return QString::number(static_cast<double>(bytes) / (1024.0 * 1024.0), 'f', 1) + " MB";
+    };
+
+    ProcessStats self = ProcessMonitor::GetSelfStats();
+    auto children = ProcessMonitor::GetTrackedChildrenStats();
+
+    double mem_mb = static_cast<double>(self.private_memory_bytes) / (1024.0 * 1024.0);
+    proc_mem_card_->setText(format_mb(self.private_memory_bytes));
+    proc_ram_card_->setText(format_mb(self.working_set_bytes));
+    proc_cpu_card_->setText(QString::number(self.cpu_percent, 'f', 1) + "%");
+    proc_threads_card_->setText(QString::number(self.thread_count));
+
+    proc_mem_graph_->AddSample(mem_mb);
+    proc_cpu_graph_->AddSample(self.cpu_percent);
+
+    proc_commit_val_->setText(format_mb(self.commit_bytes));
+    proc_peak_val_->setText(format_mb(self.peak_working_set_bytes));
+    proc_cputime_val_->setText(QString::number(self.cpu_time_seconds, 'f', 1) + " s");
+    proc_handles_val_->setText(QString::number(self.handle_count));
+
+    uint64_t mins = self.uptime_seconds / 60;
+    uint64_t secs = self.uptime_seconds % 60;
+    proc_uptime_val_->setText(QString("%1 min %2 s").arg(mins).arg(secs));
+
+    std::vector<ProcessStats> all_procs;
+    all_procs.reserve(1 + children.size());
+    all_procs.push_back(self);
+    for (const auto& c : children) {
+        all_procs.push_back(c);
+    }
+
+    proc_table_->setRowCount(static_cast<int>(all_procs.size()));
+    for (int i = 0; i < static_cast<int>(all_procs.size()); ++i) {
+        const auto& p = all_procs[static_cast<size_t>(i)];
+        auto set_cell = [&](int col, const QString& text) {
+            QTableWidgetItem* item = proc_table_->item(i, col);
+            if (!item) {
+                item = new QTableWidgetItem();
+                proc_table_->setItem(i, col, item);
+            }
+            item->setText(text);
+        };
+        set_cell(0, QString::fromStdString(p.name));
+        set_cell(1, QString::number(p.pid));
+        set_cell(2, QString::number(p.cpu_percent, 'f', 1) + "%");
+        set_cell(3, format_mb(p.private_memory_bytes));
+        set_cell(4, QString::number(p.thread_count));
+    }
+}
+
+void MainWindow::HandleFreeUnusedMemory() {
+    ProcessMonitor::FreeUnusedMemory();
+    proc_free_status_->setText("Unused memory released to OS.");
+    HandleRefreshProcessViewer();
 }
 
 } /* namespace musicdl */

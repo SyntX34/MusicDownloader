@@ -2,6 +2,7 @@
 
 #include "musicdl/downloader.hpp"
 #include "musicdl/types.hpp"
+#include "metricgraph.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -49,6 +50,8 @@ private slots:
     void HandleUpdateYtDlp();
     void HandleClearHistory();
     void HandleThemeChanged(const QString& theme);
+    void HandleRefreshProcessViewer();
+    void HandleFreeUnusedMemory();
 
 private:
     void SetupUi();
@@ -56,6 +59,7 @@ private:
     QWidget* BuildNetworkPage();
     QWidget* BuildHistoryPage();
     QWidget* BuildSettingsPage();
+    QWidget* BuildProcessPage();
 
     void ApplyTheme(const QString& theme_name);
     void UpdateTaskRow(const DownloadTask& task);
@@ -71,6 +75,7 @@ private:
     QPushButton* nav_network_ = nullptr;
     QPushButton* nav_history_ = nullptr;
     QPushButton* nav_settings_ = nullptr;
+    QPushButton* nav_process_ = nullptr;
     QLabel* sidebar_warp_badge_ = nullptr;
 
     /* Downloads page */
@@ -115,6 +120,23 @@ private:
     QLabel* dep_ffmpeg_label_ = nullptr;
     QLabel* dep_warp_label_ = nullptr;
     QPushButton* update_ytdlp_btn_ = nullptr;
+
+    /* Process Viewer page */
+    QLabel* proc_mem_card_ = nullptr;
+    QLabel* proc_ram_card_ = nullptr;
+    QLabel* proc_cpu_card_ = nullptr;
+    QLabel* proc_threads_card_ = nullptr;
+    MetricGraphWidget* proc_mem_graph_ = nullptr;
+    MetricGraphWidget* proc_cpu_graph_ = nullptr;
+    QTableWidget* proc_table_ = nullptr;
+    QLabel* proc_commit_val_ = nullptr;
+    QLabel* proc_peak_val_ = nullptr;
+    QLabel* proc_cputime_val_ = nullptr;
+    QLabel* proc_handles_val_ = nullptr;
+    QLabel* proc_uptime_val_ = nullptr;
+    QLabel* proc_free_status_ = nullptr;
+    QTimer* proc_timer_ = nullptr;
+    QTimer* idle_trim_timer_ = nullptr;
 };
 
 } /* namespace musicdl */

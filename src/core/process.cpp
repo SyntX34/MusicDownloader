@@ -1,4 +1,5 @@
 #include "musicdl/process.hpp"
+#include "musicdl/process_monitor.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -203,6 +204,9 @@ ProcessResult ProcessRunner::Run(
     }
 
     result.started = true;
+    ProcessMonitor::RegisterChild(
+        static_cast<uint64_t>(pi.dwProcessId),
+        std::filesystem::u8path(resolved).filename().u8string());
     std::string line_buf;
     char chunk[4096];
 
@@ -254,6 +258,7 @@ ProcessResult ProcessRunner::Run(
     CloseHandle(read_pipe);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
+    ProcessMonitor::UnregisterChild(static_cast<uint64_t>(pi.dwProcessId));
     return result;
 #else
     int pipefd[2];
@@ -291,6 +296,9 @@ ProcessResult ProcessRunner::Run(
     ::fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
 
     result.started = true;
+    ProcessMonitor::RegisterChild(
+        static_cast<uint64_t>(pid),
+        std::filesystem::path(resolved).filename().string());
     std::string line_buf;
     char chunk[4096];
     int status = 0;
@@ -332,6 +340,7 @@ ProcessResult ProcessRunner::Run(
         ::waitpid(pid, &status, 0);
     }
     ::close(pipefd[0]);
+    ProcessMonitor::UnregisterChild(static_cast<uint64_t>(pid));
 
     if (WIFEXITED(status)) {
         result.exit_code = WEXITSTATUS(status);

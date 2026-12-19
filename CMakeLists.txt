@@ -24,6 +24,7 @@ add_library(musicdl_core STATIC
     src/core/warp.cpp
     src/core/downloader.cpp
     src/core/system.cpp
+    src/core/process_monitor.cpp
 )
 
 target_include_directories(musicdl_core PUBLIC
@@ -38,7 +39,7 @@ target_link_libraries(musicdl_core PUBLIC Threads::Threads)
 
 if(WIN32)
     target_compile_definitions(musicdl_core PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(musicdl_core PRIVATE winhttp shell32 credui ole32 advapi32)
+    target_link_libraries(musicdl_core PRIVATE winhttp shell32 credui ole32 advapi32 psapi)
 else()
     find_package(CURL QUIET)
     if(CURL_FOUND)
@@ -95,6 +96,8 @@ if(BUILD_GUI)
         src/gui/main.cpp
         src/gui/mainwindow.cpp
         src/gui/mainwindow.hpp
+        src/gui/metricgraph.cpp
+        src/gui/metricgraph.hpp
         src/gui/theme.cpp
         src/gui/theme.hpp
         resources/resources.qrc

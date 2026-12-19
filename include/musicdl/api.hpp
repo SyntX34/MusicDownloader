@@ -10,6 +10,7 @@
 #include "musicdl/history.hpp"
 #include "musicdl/network.hpp"
 #include "musicdl/process.hpp"
+#include "musicdl/process_monitor.hpp"
 #include "musicdl/settings.hpp"
 #include "musicdl/system.hpp"
 #include "musicdl/types.hpp"
