@@ -29,6 +29,9 @@ std::string ReadLineTrimmed() {
 
 void PrintHeader(const NetworkInfo& net, const AppSettings& settings) {
     std::string ipv6_display = (net.ipv6.empty() || net.ipv6 == "Unavailable") ? "Unavailable" : "Available";
+    std::string media_summary = (settings.media_type == "video")
+        ? ("VIDEO / " + settings.video_format + " / " + settings.video_quality)
+        : ("AUDIO / " + settings.audio_format + " / " + std::to_string(settings.audio_bitrate_kbps) + " kbps");
     std::cout << "\n========================================\n"
               << "           MUSIC DOWNLOADER\n"
               << "========================================\n"
@@ -36,7 +39,7 @@ void PrintHeader(const NetworkInfo& net, const AppSettings& settings) {
               << " Public IPv4 : " << net.ipv4 << "\n"
               << " Public IPv6 : " << ipv6_display << "\n"
               << " Country     : " << net.country << "\n"
-              << " Audio       : " << "MP3 / " << settings.audio_bitrate_kbps << " kbps\n"
+              << " Media       : " << media_summary << "\n"
               << " Output      : " << settings.output_dir << "\n"
               << "========================================\n\n";
 }
@@ -44,13 +47,19 @@ void PrintHeader(const NetworkInfo& net, const AppSettings& settings) {
 void PrintSettingsMenu(AppSettings& settings) {
     while (true) {
         std::cout << "\n--- Settings ---\n"
-                  << "[1] Output directory   : " << settings.output_dir << "\n"
-                  << "[2] Prevent duplicates : " << (settings.prevent_duplicates ? "Enabled" : "Disabled") << "\n"
-                  << "[3] Embed metadata     : " << (settings.embed_metadata ? "Enabled" : "Disabled") << "\n"
-                  << "[4] Embed cover art    : " << (settings.embed_thumbnail ? "Enabled" : "Disabled") << "\n"
-                  << "[5] Max retries        : " << settings.max_retries << "\n"
-                  << "[6] Check dependencies\n"
-                  << "[7] Back\n"
+                  << "[1]  Output directory     : " << settings.output_dir << "\n"
+                  << "[2]  Media mode           : " << settings.media_type << " (audio / video)\n"
+                  << "[3]  Audio format         : " << settings.audio_format << " (mp3/m4a/flac/opus/wav/aac/ogg)\n"
+                  << "[4]  Audio bitrate (kbps) : " << settings.audio_bitrate_kbps << " (320/256/192/128/96/64)\n"
+                  << "[5]  Video format         : " << settings.video_format << " (mp4/mkv/webm/mov)\n"
+                  << "[6]  Video quality        : " << settings.video_quality << " (best/2160p/1440p/1080p/720p/480p/360p)\n"
+                  << "[7]  Filename template    : " << settings.filename_template << "\n"
+                  << "[8]  Strip 320k/junk tags : " << (settings.strip_quality_tags ? "Enabled" : "Disabled") << "\n"
+                  << "[9]  Custom Artist tag    : " << (settings.custom_artist.empty() ? "(source default)" : settings.custom_artist) << "\n"
+                  << "[10] Custom Album tag     : " << (settings.custom_album.empty() ? "(source default)" : settings.custom_album) << "\n"
+                  << "[11] Prevent duplicates   : " << (settings.prevent_duplicates ? "Enabled" : "Disabled") << "\n"
+                  << "[12] Check dependencies\n"
+                  << "[13] Back\n"
                   << "Select option: ";
 
         std::string choice = ReadLineTrimmed();
@@ -60,35 +69,70 @@ void PrintSettingsMenu(AppSettings& settings) {
             if (!dir.empty()) {
                 settings.output_dir = dir;
                 SettingsManager::Save(settings);
-                std::cout << "Saved output directory: " << settings.output_dir << "\n";
             }
         } else if (choice == "2") {
-            settings.prevent_duplicates = !settings.prevent_duplicates;
+            settings.media_type = (settings.media_type == "audio") ? "video" : "audio";
             SettingsManager::Save(settings);
         } else if (choice == "3") {
-            settings.embed_metadata = !settings.embed_metadata;
-            SettingsManager::Save(settings);
+            std::cout << "Enter audio format (mp3, m4a, flac, opus, wav, aac, ogg): ";
+            std::string fmt = ReadLineTrimmed();
+            if (!fmt.empty()) {
+                settings.audio_format = fmt;
+                SettingsManager::Save(settings);
+            }
         } else if (choice == "4") {
-            settings.embed_thumbnail = !settings.embed_thumbnail;
-            SettingsManager::Save(settings);
-        } else if (choice == "5") {
-            std::cout << "Enter max retries (0-5): ";
-            std::string val = ReadLineTrimmed();
+            std::cout << "Enter audio bitrate in kbps (320, 256, 192, 128, 96, 64): ";
+            std::string br = ReadLineTrimmed();
             try {
-                int r = std::stoi(val);
-                if (r >= 0 && r <= 5) {
-                    settings.max_retries = r;
+                int v = std::stoi(br);
+                if (v >= 32 && v <= 512) {
+                    settings.audio_bitrate_kbps = v;
                     SettingsManager::Save(settings);
                 }
             } catch (...) {}
+        } else if (choice == "5") {
+            std::cout << "Enter video format (mp4, mkv, webm, mov): ";
+            std::string fmt = ReadLineTrimmed();
+            if (!fmt.empty()) {
+                settings.video_format = fmt;
+                SettingsManager::Save(settings);
+            }
         } else if (choice == "6") {
+            std::cout << "Enter video quality (best, 2160p, 1440p, 1080p, 720p, 480p, 360p): ";
+            std::string q = ReadLineTrimmed();
+            if (!q.empty()) {
+                settings.video_quality = q;
+                SettingsManager::Save(settings);
+            }
+        } else if (choice == "7") {
+            std::cout << "Enter filename template (e.g. %(title)s or %(artist)s - %(title)s): ";
+            std::string tmpl = ReadLineTrimmed();
+            if (!tmpl.empty()) {
+                settings.filename_template = tmpl;
+                SettingsManager::Save(settings);
+            }
+        } else if (choice == "8") {
+            settings.strip_quality_tags = !settings.strip_quality_tags;
+            SettingsManager::Save(settings);
+        } else if (choice == "9") {
+            std::cout << "Enter custom artist (leave empty for source default): ";
+            settings.custom_artist = ReadLineTrimmed();
+            SettingsManager::Save(settings);
+        } else if (choice == "10") {
+            std::cout << "Enter custom album (leave empty for source default): ";
+            settings.custom_album = ReadLineTrimmed();
+            SettingsManager::Save(settings);
+        } else if (choice == "11") {
+            settings.prevent_duplicates = !settings.prevent_duplicates;
+            SettingsManager::Save(settings);
+        } else if (choice == "12") {
             auto deps = DependencyManager::CheckAll();
             std::cout << "\n--- Dependencies ---\n";
             for (const auto& d : deps) {
                 std::cout << "  " << std::left << std::setw(10) << d.name << " : "
-                          << (d.found ? ("Found (" + d.version + ")") : ("Missing - " + d.install_hint)) << "\n";
+                          << (d.found ? ("Found (" + d.version + ", source: " + d.install_source + ")") : ("Missing - " + d.install_hint)) << "\n";
             }
-        } else if (choice == "7" || choice.empty()) {
+        } else if (choice == "13" || choice.empty()) {
             break;
         }
     }
@@ -97,17 +141,20 @@ void PrintSettingsMenu(AppSettings& settings) {
 } /* namespace */
 
 void CliApp::PrintHelp() {
-    std::cout << "MusicDownloader v" << MUSICDL_VERSION << " - Cross-platform audio downloader (yt-dlp + FFmpeg)\n\n"
+    std::cout << "MusicDownloader v" << MUSICDL_VERSION << " - Cross-platform audio & video downloader (yt-dlp + FFmpeg)\n\n"
               << "Usage:\n"
-              << "  musicdl                              Launch interactive menu\n"
-              << "  musicdl download <URL> [URL2 ...]    Download one or more tracks\n"
-              << "  musicdl playlist <URL>               Download an entire playlist\n"
-              << "  musicdl network                      Show Cloudflare WARP and network info\n"
-              << "  musicdl history                      Show download history\n"
-              << "  musicdl update                       Update yt-dlp\n"
-              << "  musicdl --output <DIR> ...           Override output directory\n"
-              << "  musicdl --version                    Show version\n"
-              << "  musicdl --help                       Show this help message\n\n"
+              << "  musicdl                                Launch interactive menu\n"
+              << "  musicdl download <URL> [URL2 ...]      Download audio or video\n"
+              << "  musicdl playlist <URL>                 Download an entire playlist\n"
+              << "  musicdl network                        Show Cloudflare WARP and network info\n"
+              << "  musicdl history                        Show download history\n"
+              << "  musicdl update                         Update yt-dlp (auto-detects install source)\n\n"
+              << "Options:\n"
+              << "  --audio | --video                      Select audio or video mode\n"
+              << "  --format <ext>                         Audio: mp3/m4a/flac/opus/wav/aac/ogg | Video: mp4/mkv/webm/mov\n"
+              << "  --quality <val>                        Audio: 320/256/192/128/96/64 | Video: best/2160p/1440p/1080p/720p/480p/360p\n"
+              << "  -o, --output <DIR>                     Override output directory\n"
+              << "  --version | --help                     Show version or help\n\n"
               << "Note: Download only content you are authorized to download.\n";
 }
 
@@ -115,7 +162,13 @@ void CliApp::PrintVersion() {
     std::cout << "MusicDownloader " << MUSICDL_VERSION << "\n";
 }
 
-int CliApp::RunDownload(const std::vector<std::string>& urls, bool is_playlist, const std::string& output_dir) {
+int CliApp::RunDownload(
+    const std::vector<std::string>& urls,
+    bool is_playlist,
+    const std::string& output_dir,
+    const std::string& media_type_override,
+    const std::string& format_override,
+    const std::string& quality_override) {
     if (urls.empty()) {
         std::cerr << "Error: No URL provided.\n";
         return 1;
@@ -124,6 +177,23 @@ int CliApp::RunDownload(const std::vector<std::string>& urls, bool is_playlist, 
     AppSettings settings = SettingsManager::Load();
     if (!output_dir.empty()) {
         settings.output_dir = output_dir;
+    }
+    if (!media_type_override.empty()) {
+        settings.media_type = media_type_override;
+    }
+    if (!format_override.empty()) {
+        if (settings.media_type == "video") {
+            settings.video_format = format_override;
+        } else {
+            settings.audio_format = format_override;
+        }
+    }
+    if (!quality_override.empty()) {
+        if (settings.media_type == "video") {
+            settings.video_quality = quality_override;
+        } else {
+            try { settings.audio_bitrate_kbps = std::stoi(quality_override); } catch (...) {}
+        }
     }
 
     auto ytdlp = DependencyManager::CheckYtDlp();

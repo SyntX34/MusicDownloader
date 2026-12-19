@@ -9,7 +9,13 @@ namespace musicdl {
 class CliApp {
 public:
     static int RunInteractive();
-    static int RunDownload(const std::vector<std::string>& urls, bool is_playlist, const std::string& output_dir);
+    static int RunDownload(
+        const std::vector<std::string>& urls,
+        bool is_playlist,
+        const std::string& output_dir,
+        const std::string& media_type_override = "",
+        const std::string& format_override = "",
+        const std::string& quality_override = "");
     static int RunNetwork();
     static int RunHistory();
     static int RunUpdate();

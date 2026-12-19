@@ -111,7 +111,7 @@ void MainWindow::SetupUi() {
     };
 
     nav_downloads_ = make_nav("Downloads", 0);
-    nav_network_ = make_nav("Network & WARP", 1);
+    nav_network_ = make_nav("Network && WARP", 1);
     nav_history_ = make_nav("History", 2);
     nav_settings_ = make_nav("Settings", 3);
     nav_process_ = make_nav("Process Viewer", 4);
@@ -143,7 +143,7 @@ QWidget* MainWindow::BuildDownloadsPage() {
     layout->setContentsMargins(24, 24, 24, 24);
     layout->setSpacing(16);
 
-    auto* header = new QLabel("Download Music");
+    auto* header = new QLabel("Download Audio & Video");
     header->setObjectName("pageHeader");
     layout->addWidget(header);
 
@@ -164,6 +164,25 @@ QWidget* MainWindow::BuildDownloadsPage() {
     url_input_->setFixedHeight(88);
     card_layout->addWidget(url_input_);
 
+    /* Media Mode / Format / Quality selector row */
+    auto* media_row = new QHBoxLayout();
+    media_row->setSpacing(10);
+    dl_mode_combo_ = new QComboBox();
+    dl_mode_combo_->addItems({"Audio", "Video"});
+    dl_mode_combo_->setCurrentText(settings_.media_type == "video" ? "Video" : "Audio");
+
+    dl_format_combo_ = new QComboBox();
+    dl_quality_combo_ = new QComboBox();
+
+    media_row->addWidget(new QLabel("Mode:"));
+    media_row->addWidget(dl_mode_combo_);
+    media_row->addWidget(new QLabel("Format:"));
+    media_row->addWidget(dl_format_combo_);
+    media_row->addWidget(new QLabel("Quality:"));
+    media_row->addWidget(dl_quality_combo_);
+    media_row->addStretch();
+    card_layout->addLayout(media_row);
+
     auto* controls = new QHBoxLayout();
     playlist_checkbox_ = new QCheckBox("Download full playlist");
     controls->addWidget(playlist_checkbox_);
@@ -173,10 +192,25 @@ QWidget* MainWindow::BuildDownloadsPage() {
     connect(paste_btn, &QPushButton::clicked, this, &MainWindow::HandlePasteClipboard);
     controls->addWidget(paste_btn);
 
-    auto* download_btn = new QPushButton("Download MP3 (320 kbps)");
-    download_btn->setObjectName("primaryButton");
-    connect(download_btn, &QPushButton::clicked, this, &MainWindow::HandleStartDownload);
-    controls->addWidget(download_btn);
+    dl_start_btn_ = new QPushButton("Download");
+    dl_start_btn_->setObjectName("primaryButton");
+    connect(dl_start_btn_, &QPushButton::clicked, this, &MainWindow::HandleStartDownload);
+    controls->addWidget(dl_start_btn_);
+
+    connect(dl_mode_combo_, &QComboBox::currentTextChanged, this, &MainWindow::HandleMediaModeChanged);
+    connect(dl_format_combo_, &QComboBox::currentTextChanged, this, [this]() {
+        if (dl_start_btn_ && dl_format_combo_ && dl_quality_combo_) {
+            dl_start_btn_->setText(QString("Download %1 (%2)")
+                .arg(dl_format_combo_->currentText().toUpper(), dl_quality_combo_->currentText()));
+        }
+    });
+    connect(dl_quality_combo_, &QComboBox::currentTextChanged, this, [this]() {
+        if (dl_start_btn_ && dl_format_combo_ && dl_quality_combo_) {
+            dl_start_btn_->setText(QString("Download %1 (%2)")
+                .arg(dl_format_combo_->currentText().toUpper(), dl_quality_combo_->currentText()));
+        }
+    });
+    HandleMediaModeChanged();
 
     card_layout->addLayout(controls);
     layout->addWidget(input_card);
@@ -495,6 +529,31 @@ void MainWindow::HandlePasteClipboard() {
     }
 }
 
+void MainWindow::HandleMediaModeChanged() {
+    bool is_video = (dl_mode_combo_->currentText() == "Video");
+    dl_format_combo_->blockSignals(true);
+    dl_quality_combo_->blockSignals(true);
+    dl_format_combo_->clear();
+    dl_quality_combo_->clear();
+
+    if (is_video) {
+        dl_format_combo_->addItems({"mp4", "mkv", "webm", "mov"});
+        dl_format_combo_->setCurrentText(QString::fromStdString(settings_.video_format));
+        dl_quality_combo_->addItems({"best", "2160p", "1440p", "1080p", "720p", "480p", "360p"});
+        dl_quality_combo_->setCurrentText(QString::fromStdString(settings_.video_quality));
+    } else {
+        dl_format_combo_->addItems({"mp3", "m4a", "flac", "opus", "wav", "aac", "ogg"});
+        dl_format_combo_->setCurrentText(QString::fromStdString(settings_.audio_format));
+        dl_quality_combo_->addItems({"320 kbps", "256 kbps", "192 kbps", "128 kbps", "96 kbps", "64 kbps"});
+        dl_quality_combo_->setCurrentText(QString::number(settings_.audio_bitrate_kbps) + " kbps");
+    }
+
+    dl_format_combo_->blockSignals(false);
+    dl_quality_combo_->blockSignals(false);
+    dl_start_btn_->setText(QString("Download %1 (%2)")
+        .arg(dl_format_combo_->currentText().toUpper(), dl_quality_combo_->currentText()));
+}
+
 void MainWindow::HandleStartDownload() {
     QString raw = url_input_->toPlainText();
     QStringList lines = raw.split('\n', Qt::SkipEmptyParts);
@@ -509,6 +568,19 @@ void MainWindow::HandleStartDownload() {
         QMessageBox::information(this, "No URL", "Please enter or paste at least one URL.");
         return;
     }
+
+    /* Apply selected mode, format, and quality before enqueueing */
+    bool is_video = (dl_mode_combo_->currentText() == "Video");
+    settings_.media_type = is_video ? "video" : "audio";
+    if (is_video) {
+        settings_.video_format = dl_format_combo_->currentText().toStdString();
+        settings_.video_quality = dl_quality_combo_->currentText().toStdString();
+    } else {
+        settings_.audio_format = dl_format_combo_->currentText().toStdString();
+        settings_.audio_bitrate_kbps = dl_quality_combo_->currentText().split(' ').first().toInt();
+    }
+    SettingsManager::Save(settings_);
+    downloader_->UpdateSettings(settings_);
 
     downloader_->EnqueueMultiple(urls, playlist_checkbox_->isChecked(), settings_.output_dir);
     url_input_->clear();

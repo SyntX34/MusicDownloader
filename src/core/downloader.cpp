@@ -470,10 +470,35 @@ void Downloader::ProcessTask(uint64_t task_id) {
         tmpl += ".%(ext)s";
     }
     std::string out_template = (std::filesystem::u8path(task.output_dir) / tmpl).u8string();
-    std::vector<std::string> args = {
-        "-x",
-        "--audio-format", cfg.audio_format,
-        "--audio-quality", std::to_string(cfg.audio_bitrate_kbps) + "K",
+    std::vector<std::string> args;
+    if (cfg.media_type == "video") {
+        std::string fmt_sel = "bestvideo+bestaudio/best";
+        if (cfg.video_quality == "2160p") {
+            fmt_sel = "bestvideo[height<=2160]+bestaudio/best[height<=2160]/best";
+        } else if (cfg.video_quality == "1440p") {
+            fmt_sel = "bestvideo[height<=1440]+bestaudio/best[height<=1440]/best";
+        } else if (cfg.video_quality == "1080p") {
+            fmt_sel = "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best";
+        } else if (cfg.video_quality == "720p") {
+            fmt_sel = "bestvideo[height<=720]+bestaudio/best[height<=720]/best";
+        } else if (cfg.video_quality == "480p") {
+            fmt_sel = "bestvideo[height<=480]+bestaudio/best[height<=480]/best";
+        } else if (cfg.video_quality == "360p") {
+            fmt_sel = "bestvideo[height<=360]+bestaudio/best[height<=360]/best";
+        }
+        args.push_back("-f");
+        args.push_back(fmt_sel);
+        args.push_back("--merge-output-format");
+        args.push_back(cfg.video_format.empty() ? "mp4" : cfg.video_format);
+    } else {
+        args.push_back("-x");
+        args.push_back("--audio-format");
+        args.push_back(cfg.audio_format.empty() ? "mp3" : cfg.audio_format);
+        args.push_back("--audio-quality");
+        args.push_back(std::to_string(cfg.audio_bitrate_kbps) + "K");
+    }
+
+    args.insert(args.end(), {
         "--continue",
         "--part",
         "--concurrent-fragments", "4",
@@ -485,7 +510,7 @@ void Downloader::ProcessTask(uint64_t task_id) {
         "--progress-template",
         "download:MUSICDL_PROGRESS|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._total_bytes_str)s|%(progress._eta_str)s|%(info.title)s",
         "-o", out_template
-    };
+    });
 
     if (cfg.strip_quality_tags) {
         args.push_back("--replace-in-metadata");

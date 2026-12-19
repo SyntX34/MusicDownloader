@@ -70,8 +70,11 @@ struct HistoryEntry {
 
 struct AppSettings {
     std::string output_dir = "./Music";
+    std::string media_type = "audio";
     std::string audio_format = "mp3";
     int audio_bitrate_kbps = 320;
+    std::string video_format = "mp4";
+    std::string video_quality = "1080p";
     std::string filename_template = "%(title)s";
     bool strip_quality_tags = true;
     std::string custom_artist;

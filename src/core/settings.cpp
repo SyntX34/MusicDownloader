@@ -108,10 +108,16 @@ AppSettings SettingsManager::Load() {
 
         if (key == "output_dir" && !val.empty()) {
             settings.output_dir = val;
+        } else if (key == "media_type" && (val == "audio" || val == "video")) {
+            settings.media_type = val;
         } else if (key == "audio_format" && !val.empty()) {
             settings.audio_format = val;
         } else if (key == "audio_bitrate_kbps") {
             try { settings.audio_bitrate_kbps = std::stoi(val); } catch (...) {}
+        } else if (key == "video_format" && !val.empty()) {
+            settings.video_format = val;
+        } else if (key == "video_quality" && !val.empty()) {
+            settings.video_quality = val;
         } else if (key == "filename_template" && !val.empty()) {
             settings.filename_template = val;
         } else if (key == "strip_quality_tags") {
@@ -157,8 +163,11 @@ bool SettingsManager::Save(const AppSettings& settings) {
         return false;
     }
     out << "output_dir=" << settings.output_dir << "\n";
+    out << "media_type=" << settings.media_type << "\n";
     out << "audio_format=" << settings.audio_format << "\n";
     out << "audio_bitrate_kbps=" << settings.audio_bitrate_kbps << "\n";
+    out << "video_format=" << settings.video_format << "\n";
+    out << "video_quality=" << settings.video_quality << "\n";
     out << "filename_template=" << settings.filename_template << "\n";
     out << "strip_quality_tags=" << (settings.strip_quality_tags ? "true" : "false") << "\n";
     out << "custom_artist=" << settings.custom_artist << "\n";

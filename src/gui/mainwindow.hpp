@@ -52,6 +52,7 @@ private slots:
     void HandleThemeChanged(const QString& theme);
     void HandleRefreshProcessViewer();
     void HandleFreeUnusedMemory();
+    void HandleMediaModeChanged();
 
 private:
     void SetupUi();
@@ -80,6 +81,10 @@ private:
 
     /* Downloads page */
     QPlainTextEdit* url_input_ = nullptr;
+    QComboBox* dl_mode_combo_ = nullptr;
+    QComboBox* dl_format_combo_ = nullptr;
+    QComboBox* dl_quality_combo_ = nullptr;
+    QPushButton* dl_start_btn_ = nullptr;
     QCheckBox* playlist_checkbox_ = nullptr;
     QVBoxLayout* queue_layout_ = nullptr;
     QLabel* queue_empty_label_ = nullptr;
