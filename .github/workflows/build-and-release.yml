@@ -159,10 +159,10 @@ jobs:
         shell: bash
         run: |
           mkdir -p release_assets
-          cp downloaded_artifacts/* release_assets/
+          find downloaded_artifacts -type f -exec cp {} release_assets/ \;
           cd release_assets
           for f in *; do
-            sha256sum "$f" > "${f}.sha256"
+            [ -f "$f" ] && sha256sum "$f" > "${f}.sha256"
           done
           ls -la
 
