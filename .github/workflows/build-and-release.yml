@@ -27,22 +27,30 @@ jobs:
             os: windows-latest
             arch: x64
             cmake_arch: x64
-            build_gui: "OFF"
+            qt_version: "6.8.1"
+            qt_arch: "win64_msvc2022_64"
+            build_gui: "ON"
           - name: windows-x86
             os: windows-latest
             arch: x86
             cmake_arch: Win32
-            build_gui: "OFF"
+            qt_version: "5.15.2"
+            qt_arch: "win32_msvc2019"
+            build_gui: "ON"
           - name: linux-x86_64
             os: ubuntu-26.04
             arch: x86_64
             cmake_arch: ""
+            qt_version: ""
+            qt_arch: ""
             build_gui: "ON"
           - name: macos-arm64
             os: macos-latest
             arch: arm64
             cmake_arch: ""
-            build_gui: "OFF"
+            qt_version: ""
+            qt_arch: ""
+            build_gui: "ON"
 
     steps:
       - name: Checkout repository
@@ -55,23 +63,41 @@ jobs:
           VER=$(tr -d ' \r\n' < version.txt)
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
+      - name: Install Qt (Windows)
+        if: runner.os == 'Windows'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ matrix.qt_version }}
+          arch: ${{ matrix.qt_arch }}
+
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build qt6-base-dev libcurl4-openssl-dev
 
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install qt@6
+
       - name: Configure CMake (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cmake -S . -B build -A ${{ matrix.cmake_arch }} -DBUILD_CLI=ON -DBUILD_GUI=${{ matrix.build_gui }} -DBUILD_EXAMPLES=ON
+          cmake -S . -B build -A ${{ matrix.cmake_arch }} -DCMAKE_PREFIX_PATH="$env:Qt6_DIR;$env:Qt5_DIR;$env:QT_ROOT_DIR" -DBUILD_CLI=ON -DBUILD_GUI=${{ matrix.build_gui }} -DBUILD_EXAMPLES=ON
 
-      - name: Configure CMake (Linux / macOS)
-        if: runner.os != 'Windows'
+      - name: Configure CMake (Linux)
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_CLI=ON -DBUILD_GUI=${{ matrix.build_gui }} -DBUILD_EXAMPLES=ON
+
+      - name: Configure CMake (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qt@6)" -DBUILD_CLI=ON -DBUILD_GUI=${{ matrix.build_gui }} -DBUILD_EXAMPLES=ON
 
       - name: Build
         run: |
@@ -92,7 +118,13 @@ jobs:
           }
           Copy-Item README.md, LICENSE -Destination $stage -Force
 
-          # 1. Portable ZIP
+          # Bundle Qt runtime DLLs alongside musicdl-gui.exe
+          $guiExe = Join-Path $stage "musicdl-gui.exe"
+          if (Test-Path $guiExe) {
+            windeployqt --release --no-translations --no-opengl-sw $guiExe
+          }
+
+          # 1. Portable ZIP (includes both musicdl-gui.exe + Qt DLLs and musicdl.exe)
           Compress-Archive -Path "$stage\*" -DestinationPath "$out\MusicDownloader-$ver-windows-$arch.zip" -Force
 
           # 2. Inno Setup EXE installer
@@ -126,7 +158,11 @@ jobs:
         run: |
           VER="${{ steps.ver.outputs.version }}"
           mkdir -p dist/stage dist/out-macos
-          find build -maxdepth 3 -type f \( -name "musicdl" -o -name "musicdl-gui" \) -exec cp {} dist/stage/ \;
+          if [ -d build/musicdl-gui.app ]; then
+            cp -R build/musicdl-gui.app dist/stage/
+            "$(brew --prefix qt@6)/bin/macdeployqt" dist/stage/musicdl-gui.app
+          fi
+          find build -maxdepth 3 -type f -name "musicdl" -exec cp {} dist/stage/ \;
           cp README.md LICENSE packaging/macos/com.syntx34.musicdownloader.plist dist/stage/
           hdiutil create -volname "MusicDownloader ${VER}" -srcfolder dist/stage -ov -format UDZO \
             "dist/out-macos/MusicDownloader-${VER}-macos-arm64.dmg"

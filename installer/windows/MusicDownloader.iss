@@ -17,7 +17,7 @@
 #define MyAppName "MusicDownloader"
 #define MyAppPublisher "SyntX34"
 #define MyAppURL "https://github.com/SyntX34/MusicDownloader"
-#define MyAppExeName "musicdl.exe"
+#define MyAppExeName "musicdl-gui.exe"
 
 [Setup]
 AppId={{8D6B4A2E-7C51-4F8B-9C1A-3E5D8A9F1034}
