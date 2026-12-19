@@ -17,7 +17,9 @@ public:
         const std::string& format_override = "",
         const std::string& quality_override = "",
         int subs_override = -1,
-        const std::string& sub_lang_override = "");
+        const std::string& sub_lang_override = "",
+        int jobs_override = 0);
+    static int RunBenchmark();
     static int RunNetwork();
     static int RunHistory();
     static int RunUpdate();

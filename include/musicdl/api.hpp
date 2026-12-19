@@ -5,6 +5,7 @@
  * Developed by SyntX34 - Copyright (C) 2026 SyntX34
  */
 
+#include "musicdl/benchmark.hpp"
 #include "musicdl/dependencies.hpp"
 #include "musicdl/downloader.hpp"
 #include "musicdl/history.hpp"

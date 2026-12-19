@@ -1,4 +1,5 @@
 #include "musicdl/settings.hpp"
+#include "musicdl/benchmark.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -87,6 +88,7 @@ std::string SettingsManager::GetArchivePath() {
 AppSettings SettingsManager::Load() {
     AppSettings settings;
     settings.output_dir = GetDefaultMusicDir();
+    settings.max_concurrent_downloads = SystemBenchmark::Run(false).recommended_concurrency;
     std::ifstream in(std::filesystem::u8path(GetSettingsPath()));
     if (!in.is_open()) {
         EnsureOutputDirectory(settings.output_dir);
@@ -142,6 +144,13 @@ AppSettings SettingsManager::Load() {
             settings.embed_thumbnail = (val == "1" || val == "true");
         } else if (key == "max_retries") {
             try { settings.max_retries = std::stoi(val); } catch (...) {}
+        } else if (key == "max_concurrent_downloads") {
+            try {
+                int v = std::stoi(val);
+                if (v >= 1 && v <= 10) {
+                    settings.max_concurrent_downloads = v;
+                }
+            } catch (...) {}
         } else if (key == "network_refresh_seconds") {
             try { settings.network_refresh_seconds = std::stoi(val); } catch (...) {}
         } else if (key == "auto_start") {
@@ -184,6 +193,7 @@ bool SettingsManager::Save(const AppSettings& settings) {
     out << "embed_metadata=" << (settings.embed_metadata ? "true" : "false") << "\n";
     out << "embed_thumbnail=" << (settings.embed_thumbnail ? "true" : "false") << "\n";
     out << "max_retries=" << settings.max_retries << "\n";
+    out << "max_concurrent_downloads=" << settings.max_concurrent_downloads << "\n";
     out << "network_refresh_seconds=" << settings.network_refresh_seconds << "\n";
     out << "auto_start=" << (settings.auto_start ? "true" : "false") << "\n";
     out << "background_service=" << (settings.background_service ? "true" : "false") << "\n";

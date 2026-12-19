@@ -25,6 +25,7 @@ add_library(musicdl_core STATIC
     src/core/downloader.cpp
     src/core/system.cpp
     src/core/process_monitor.cpp
+    src/core/benchmark.cpp
 )
 
 target_include_directories(musicdl_core PUBLIC

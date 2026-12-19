@@ -91,7 +91,11 @@ std::vector<std::string> Split(const std::string& s, char delim) {
 
 Downloader::Downloader(const AppSettings& settings)
     : settings_(settings) {
-    worker_ = std::thread(&Downloader::WorkerLoop, this);
+    constexpr int kPoolSize = 10;
+    workers_.reserve(kPoolSize);
+    for (int i = 0; i < kPoolSize; ++i) {
+        workers_.emplace_back(&Downloader::WorkerLoop, this);
+    }
 }
 
 Downloader::~Downloader() {
@@ -105,14 +109,19 @@ Downloader::~Downloader() {
         }
     }
     cv_.notify_all();
-    if (worker_.joinable()) {
-        worker_.join();
+    for (auto& w : workers_) {
+        if (w.joinable()) {
+            w.join();
+        }
     }
 }
 
 void Downloader::UpdateSettings(const AppSettings& settings) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    settings_ = settings;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        settings_ = settings;
+    }
+    cv_.notify_all();
 }
 
 void Downloader::SetTaskCallback(TaskCallback cb) {
@@ -296,7 +305,7 @@ bool Downloader::RetryTask(uint64_t task_id) {
 
 void Downloader::WaitUntilIdle() {
     std::unique_lock<std::mutex> lock(mutex_);
-    idle_cv_.wait(lock, [this]() { return queue_.empty() && !active_; });
+    idle_cv_.wait(lock, [this]() { return queue_.empty() && active_count_ == 0; });
 }
 
 std::vector<DownloadTask> Downloader::GetTasks() const {
@@ -306,7 +315,7 @@ std::vector<DownloadTask> Downloader::GetTasks() const {
 
 bool Downloader::HasActiveTasks() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return active_ || !queue_.empty();
+    return active_count_ > 0 || !queue_.empty();
 }
 
 void Downloader::NotifyTask(const DownloadTask& task) {
@@ -325,24 +334,28 @@ void Downloader::WorkerLoop() {
         uint64_t task_id = 0;
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            cv_.wait(lock, [this]() { return stop_worker_ || !queue_.empty(); });
+            cv_.wait(lock, [this]() {
+                int limit = std::clamp(settings_.max_concurrent_downloads, 1, 10);
+                return stop_worker_ || (!queue_.empty() && active_count_ < limit);
+            });
             if (stop_worker_) {
                 break;
             }
             task_id = queue_.front();
             queue_.pop_front();
-            active_ = true;
+            ++active_count_;
         }
 
         ProcessTask(task_id);
 
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            active_ = false;
-            if (queue_.empty()) {
+            --active_count_;
+            if (queue_.empty() && active_count_ == 0) {
                 idle_cv_.notify_all();
             }
         }
+        cv_.notify_one();
     }
 }
 

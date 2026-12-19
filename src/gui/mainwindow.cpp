@@ -1,6 +1,7 @@
 #include "mainwindow.hpp"
 #include "theme.hpp"
 
+#include "musicdl/benchmark.hpp"
 #include "musicdl/dependencies.hpp"
 #include "musicdl/history.hpp"
 #include "musicdl/process_monitor.hpp"
@@ -431,6 +432,22 @@ QWidget* MainWindow::BuildSettingsPage() {
     retries_spin_->setValue(settings_.max_retries);
     form->addRow("Max Retries:", retries_spin_);
 
+    auto* conc_row = new QHBoxLayout();
+    concurrent_spin_ = new QSpinBox();
+    concurrent_spin_->setRange(1, 10);
+    concurrent_spin_->setValue(settings_.max_concurrent_downloads);
+    benchmark_btn_ = new QPushButton("Benchmark && Auto-Set");
+    connect(benchmark_btn_, &QPushButton::clicked, this, &MainWindow::HandleRunBenchmark);
+    conc_row->addWidget(concurrent_spin_);
+    conc_row->addWidget(benchmark_btn_);
+    conc_row->addStretch();
+    form->addRow("Concurrent Downloads:", conc_row);
+
+    benchmark_result_label_ = new QLabel("Automatically tuned to your hardware; click Benchmark to measure network speed too.");
+    benchmark_result_label_->setObjectName("mutedLabel");
+    benchmark_result_label_->setWordWrap(true);
+    form->addRow("", benchmark_result_label_);
+
     refresh_spin_ = new QSpinBox();
     refresh_spin_->setRange(0, 600);
     refresh_spin_->setSuffix(" sec (0 = manual)");
@@ -761,6 +778,7 @@ void MainWindow::HandleSaveSettings() {
     settings_.embed_metadata = meta_check_->isChecked();
     settings_.embed_thumbnail = thumb_check_->isChecked();
     settings_.max_retries = retries_spin_->value();
+    settings_.max_concurrent_downloads = concurrent_spin_->value();
     settings_.network_refresh_seconds = refresh_spin_->value();
     settings_.auto_start = auto_start_check_->isChecked();
     settings_.background_service = bg_service_check_->isChecked();
@@ -986,6 +1004,25 @@ void MainWindow::HandleRefreshProcessViewer() {
         set_cell(3, format_mb(p.private_memory_bytes));
         set_cell(4, QString::number(p.thread_count));
     }
+}
+
+void MainWindow::HandleRunBenchmark() {
+    benchmark_btn_->setEnabled(false);
+    benchmark_btn_->setText("Benchmarking...");
+    benchmark_result_label_->setText("Testing CPU, RAM, and network speed...");
+
+    std::thread([this]() {
+        BenchmarkResult bm = SystemBenchmark::Run(true);
+        QMetaObject::invokeMethod(this, [this, bm]() {
+            concurrent_spin_->setValue(bm.recommended_concurrency);
+            settings_.max_concurrent_downloads = bm.recommended_concurrency;
+            SettingsManager::Save(settings_);
+            downloader_->UpdateSettings(settings_);
+            benchmark_result_label_->setText(QString::fromStdString(bm.summary));
+            benchmark_btn_->setEnabled(true);
+            benchmark_btn_->setText("Benchmark && Auto-Set");
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 void MainWindow::HandleFreeUnusedMemory() {

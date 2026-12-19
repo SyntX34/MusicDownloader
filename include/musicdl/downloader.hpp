@@ -69,8 +69,8 @@ private:
     std::unordered_map<uint64_t, std::shared_ptr<std::atomic<bool>>> cancel_flags_;
 
     bool stop_worker_ = false;
-    bool active_ = false;
-    std::thread worker_;
+    int active_count_ = 0;
+    std::vector<std::thread> workers_;
 };
 
 } /* namespace musicdl */

@@ -97,6 +97,18 @@ cmake --build build-macos-universal -j$(sysctl -n hw.ncpu)
 - **FFmpeg on 32-bit:** Official 32-bit Windows/Linux FFmpeg builds are increasingly rare; users on 32-bit systems should install FFmpeg from their distribution's 32-bit repository or archived 32-bit builds.
 - **macOS:** Modern macOS versions dropped 32-bit support; Intel (`x86_64`) and Apple Silicon (`arm64`) 64-bit builds are supported.
 
+## Parallel Downloads & Hardware/Network Auto-Benchmark
+
+MusicDownloader runs a multi-threaded download worker pool supporting **1 to 10 simultaneous downloads** (plus 4 concurrent fragment connections per download for IDM-style speed and resumable recovery):
+
+- **Automatic Hardware Tuning:** On first launch, MusicDownloader inspects CPU cores and system RAM to pick a safe default concurrency level.
+- **Full Benchmark & Auto-Configure:** Click **Benchmark & Auto-Set** in GUI **Settings** (or run `musicdl benchmark` / Settings option `[15]` in CLI) to measure CPU cores, RAM, and live download throughput (Mbps) and automatically set the optimal `max_concurrent_downloads` (1–10).
+- **Manual Override:** Adjust `Concurrent Downloads` anytime in GUI Settings, CLI Settings, or per command with `-j` / `--jobs`:
+  ```bash
+  musicdl download "URL1" "URL2" "URL3" --jobs 8
+  musicdl benchmark
+  ```
+
 ## Clean Filenames & Metadata Controls
 
 Unlike downloader apps that pollute filenames with `320k`, `[320kbps]`, or `(Official Video)` suffixes, MusicDownloader gives you full control in both the GUI **Settings** page and CLI settings menu:

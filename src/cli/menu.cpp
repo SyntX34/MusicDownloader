@@ -1,5 +1,6 @@
 #include "menu.hpp"
 
+#include "musicdl/benchmark.hpp"
 #include "musicdl/dependencies.hpp"
 #include "musicdl/downloader.hpp"
 #include "musicdl/history.hpp"
@@ -60,8 +61,10 @@ void PrintSettingsMenu(AppSettings& settings) {
                   << "[11] Prevent duplicates   : " << (settings.prevent_duplicates ? "Enabled" : "Disabled") << "\n"
                   << "[12] Download subtitles   : " << (settings.download_subtitles ? "Enabled" : "Disabled") << "\n"
                   << "[13] Subtitle language    : " << settings.subtitle_lang << " (e.g. en, en,es, all)\n"
-                  << "[14] Check dependencies\n"
-                  << "[15] Back\n"
+                  << "[14] Concurrent downloads : " << settings.max_concurrent_downloads << " (1-10)\n"
+                  << "[15] Benchmark & auto-set concurrency\n"
+                  << "[16] Check dependencies\n"
+                  << "[17] Back\n"
                   << "Select option: ";
 
         std::string choice = ReadLineTrimmed();
@@ -138,13 +141,29 @@ void PrintSettingsMenu(AppSettings& settings) {
                 SettingsManager::Save(settings);
             }
         } else if (choice == "14") {
+            std::cout << "Enter max concurrent downloads (1-10): ";
+            std::string val = ReadLineTrimmed();
+            try {
+                int j = std::stoi(val);
+                if (j >= 1 && j <= 10) {
+                    settings.max_concurrent_downloads = j;
+                    SettingsManager::Save(settings);
+                }
+            } catch (...) {}
+        } else if (choice == "15") {
+            std::cout << "Running CPU, RAM, and network benchmark...\n";
+            auto bm = SystemBenchmark::Run(true);
+            settings.max_concurrent_downloads = bm.recommended_concurrency;
+            SettingsManager::Save(settings);
+            std::cout << "  " << bm.summary << "\n";
+        } else if (choice == "16") {
             auto deps = DependencyManager::CheckAll();
             std::cout << "\n--- Dependencies ---\n";
             for (const auto& d : deps) {
                 std::cout << "  " << std::left << std::setw(10) << d.name << " : "
                           << (d.found ? ("Found (" + d.version + ", source: " + d.install_source + ")") : ("Missing - " + d.install_hint)) << "\n";
             }
-        } else if (choice == "15" || choice.empty()) {
+        } else if (choice == "17" || choice.empty()) {
             break;
         }
     }
@@ -160,13 +179,15 @@ void CliApp::PrintHelp() {
               << "  musicdl playlist <URL>                 Download an entire playlist\n"
               << "  musicdl network                        Show Cloudflare WARP and network info\n"
               << "  musicdl history                        Show download history\n"
-              << "  musicdl update                         Update yt-dlp (auto-detects install source)\n\n"
+              << "  musicdl update                         Update yt-dlp (auto-detects install source)\n"
+              << "  musicdl benchmark                      Benchmark CPU/RAM/network and auto-set concurrency\n\n"
               << "Options:\n"
               << "  --audio | --video                      Select audio or video mode\n"
               << "  --format <ext>                         Audio: mp3/m4a/flac/opus/wav/aac/ogg | Video: mp4/mkv/webm/mov\n"
               << "  --quality <val>                        Audio: 320/256/192/128/96/64 | Video: best/2160p/1440p/1080p/720p/480p/360p\n"
               << "  --subs | --no-subs                     Enable or disable subtitle download (.srt)\n"
               << "  --sub-lang <lang>                      Subtitle language code(s), e.g. en, en,es, all\n"
+              << "  -j, --jobs <1-10>                      Max simultaneous downloads (1-10)\n"
               << "  -o, --output <DIR>                     Override output directory\n"
               << "  --version | --help                     Show version or help\n\n"
               << "Note: Download only content you are authorized to download.\n";
@@ -174,6 +195,17 @@ void CliApp::PrintHelp() {
 
 void CliApp::PrintVersion() {
     std::cout << "MusicDownloader " << MUSICDL_VERSION << "\n";
+}
+
+int CliApp::RunBenchmark() {
+    std::cout << "Running hardware and network speed benchmark...\n";
+    auto bm = SystemBenchmark::Run(true);
+    AppSettings settings = SettingsManager::Load();
+    settings.max_concurrent_downloads = bm.recommended_concurrency;
+    SettingsManager::Save(settings);
+    std::cout << bm.summary << "\n";
+    std::cout << "Saved max_concurrent_downloads = " << settings.max_concurrent_downloads << "\n";
+    return 0;
 }
 
 int CliApp::RunDownload(
@@ -184,7 +216,8 @@ int CliApp::RunDownload(
     const std::string& format_override,
     const std::string& quality_override,
     int subs_override,
-    const std::string& sub_lang_override) {
+    const std::string& sub_lang_override,
+    int jobs_override) {
     if (urls.empty()) {
         std::cerr << "Error: No URL provided.\n";
         return 1;
@@ -216,6 +249,9 @@ int CliApp::RunDownload(
     }
     if (!sub_lang_override.empty()) {
         settings.subtitle_lang = sub_lang_override;
+    }
+    if (jobs_override >= 1 && jobs_override <= 10) {
+        settings.max_concurrent_downloads = jobs_override;
     }
 
     auto ytdlp = DependencyManager::CheckYtDlp();

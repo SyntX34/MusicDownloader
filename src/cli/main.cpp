@@ -25,6 +25,7 @@ int main(int argc, char* argv[]) {
     std::string quality_opt;
     int subs_opt = -1;
     std::string sub_lang_opt;
+    int jobs_opt = 0;
     std::vector<std::string> positional;
 
     for (int i = 2; i < argc; ++i) {
@@ -46,6 +47,8 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--sub-lang" && i + 1 < argc) {
             sub_lang_opt = argv[++i];
             subs_opt = 1;
+        } else if ((arg == "-j" || arg == "--jobs") && i + 1 < argc) {
+            try { jobs_opt = std::stoi(argv[++i]); } catch (...) {}
         } else {
             positional.push_back(arg);
         }
@@ -60,10 +63,13 @@ int main(int argc, char* argv[]) {
         return 0;
     }
     if (cmd == "download") {
-        return musicdl::CliApp::RunDownload(positional, false, output_dir, media_type, format_opt, quality_opt, subs_opt, sub_lang_opt);
+        return musicdl::CliApp::RunDownload(positional, false, output_dir, media_type, format_opt, quality_opt, subs_opt, sub_lang_opt, jobs_opt);
     }
     if (cmd == "playlist") {
-        return musicdl::CliApp::RunDownload(positional, true, output_dir, media_type, format_opt, quality_opt, subs_opt, sub_lang_opt);
+        return musicdl::CliApp::RunDownload(positional, true, output_dir, media_type, format_opt, quality_opt, subs_opt, sub_lang_opt, jobs_opt);
+    }
+    if (cmd == "benchmark") {
+        return musicdl::CliApp::RunBenchmark();
     }
     if (cmd == "network") {
         return musicdl::CliApp::RunNetwork();

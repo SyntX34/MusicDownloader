@@ -53,6 +53,7 @@ private slots:
     void HandleRefreshProcessViewer();
     void HandleFreeUnusedMemory();
     void HandleMediaModeChanged();
+    void HandleRunBenchmark();
 
 private:
     void SetupUi();
@@ -118,6 +119,9 @@ private:
     QCheckBox* meta_check_ = nullptr;
     QCheckBox* thumb_check_ = nullptr;
     QSpinBox* retries_spin_ = nullptr;
+    QSpinBox* concurrent_spin_ = nullptr;
+    QPushButton* benchmark_btn_ = nullptr;
+    QLabel* benchmark_result_label_ = nullptr;
     QSpinBox* refresh_spin_ = nullptr;
     QCheckBox* auto_start_check_ = nullptr;
     QCheckBox* bg_service_check_ = nullptr;

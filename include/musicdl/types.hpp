@@ -87,6 +87,7 @@ struct AppSettings {
     bool embed_metadata = true;
     bool embed_thumbnail = true;
     int max_retries = 2;
+    int max_concurrent_downloads = 4;
     int network_refresh_seconds = 60;
     bool auto_start = false;
     bool background_service = false;
