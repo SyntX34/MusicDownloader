@@ -103,7 +103,7 @@ jobs:
         run: |
           cmake --build build --config Release --parallel
 
-      - name: Package Windows (CLI & GUI: .zip, .exe installer, .msi)
+      - name: "Package Windows (CLI & GUI - zip, exe, msi)"
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -155,7 +155,7 @@ jobs:
           }
           Pop-Location
 
-      - name: Package Linux (CLI & GUI: .tar.gz)
+      - name: "Package Linux (CLI & GUI - tar.gz)"
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -169,7 +169,7 @@ jobs:
           cp README.md LICENSE packaging/linux/musicdownloader.service dist/stage-gui/
           tar -czf "dist/out-linux/MusicDownloader-GUI-${VER}-linux-x86_64.tar.gz" -C dist/stage-gui .
 
-      - name: Package macOS (CLI & GUI: .dmg)
+      - name: "Package macOS (CLI & GUI - dmg)"
         if: runner.os == 'macOS'
         shell: bash
         run: |
