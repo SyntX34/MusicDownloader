@@ -103,69 +103,91 @@ jobs:
         run: |
           cmake --build build --config Release --parallel
 
-      - name: Package Windows (.zip, .exe installer, .msi)
+      - name: Package Windows (CLI & GUI: .zip, .exe installer, .msi)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
           $arch = "${{ matrix.arch }}"
-          $stage = "dist/stage-$arch"
+          $stageCli = "dist/stage-cli-$arch"
+          $stageGui = "dist/stage-gui-$arch"
           $out = "dist/out-$arch"
-          New-Item -ItemType Directory -Force -Path $stage, $out | Out-Null
+          New-Item -ItemType Directory -Force -Path $stageCli, $stageGui, $out | Out-Null
 
-          Get-ChildItem -Path build -Recurse -Include "musicdl.exe","musicdl-gui.exe" | ForEach-Object {
-            Copy-Item $_.FullName -Destination $stage -Force
-          }
-          Copy-Item README.md, LICENSE -Destination $stage -Force
+          $cliBin = Get-ChildItem -Path build -Recurse -Filter "musicdl.exe" | Select-Object -First 1
+          $guiBin = Get-ChildItem -Path build -Recurse -Filter "musicdl-gui.exe" | Select-Object -First 1
 
-          # Bundle Qt runtime DLLs alongside musicdl-gui.exe
-          $guiExe = Join-Path $stage "musicdl-gui.exe"
-          if (Test-Path $guiExe) {
-            windeployqt --release --no-translations --no-opengl-sw $guiExe
-          }
+          Copy-Item $cliBin.FullName -Destination $stageCli -Force
+          Copy-Item README.md, LICENSE -Destination $stageCli -Force
 
-          # 1. Portable ZIP (includes both musicdl-gui.exe + Qt DLLs and musicdl.exe)
-          Compress-Archive -Path "$stage\*" -DestinationPath "$out\MusicDownloader-$ver-windows-$arch.zip" -Force
+          Copy-Item $guiBin.FullName -Destination $stageGui -Force
+          Copy-Item $cliBin.FullName -Destination $stageGui -Force
+          Copy-Item README.md, LICENSE -Destination $stageGui -Force
+          windeployqt --release --no-translations --no-opengl-sw (Join-Path $stageGui "musicdl-gui.exe")
 
-          # 2. Inno Setup EXE installer
+          # 1. Portable ZIPs (CLI and GUI)
+          Compress-Archive -Path "$stageCli\*" -DestinationPath "$out\MusicDownloader-CLI-$ver-windows-$arch.zip" -Force
+          Compress-Archive -Path "$stageGui\*" -DestinationPath "$out\MusicDownloader-GUI-$ver-windows-$arch.zip" -Force
+
+          # 2. Inno Setup EXE installers (CLI and GUI)
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (Test-Path $iscc) {
-            & $iscc "/DMyAppVersion=$ver" "/DMyArch=$arch" "/DMySourceDir=..\..\$stage" "/DMyOutputDir=..\..\$out" "installer\windows\MusicDownloader.iss"
+            & $iscc "/DMyAppVersion=$ver" "/DMyVariant=CLI" "/DMyArch=$arch" "/DMyAppExeName=musicdl.exe" "/DMySourceDir=..\..\$stageCli" "/DMyOutputDir=..\..\$out" "installer\windows\MusicDownloader.iss"
+            & $iscc "/DMyAppVersion=$ver" "/DMyVariant=GUI" "/DMyArch=$arch" "/DMyAppExeName=musicdl-gui.exe" "/DMySourceDir=..\..\$stageGui" "/DMyOutputDir=..\..\$out" "installer\windows\MusicDownloader.iss"
           }
 
-          # 3. WiX MSI installer via CPack
+          # 3. WiX MSI installers (GUI from full build, CLI from CLI-only build)
           Push-Location build
           cpack -G WIX -C Release
-          $msi = Get-ChildItem -Filter "*.msi" | Select-Object -First 1
-          if ($msi) {
-            Copy-Item $msi.FullName -Destination "..\$out\MusicDownloader-$ver-$arch.msi" -Force
+          $msiGui = Get-ChildItem -Filter "*.msi" | Select-Object -First 1
+          if ($msiGui) {
+            Copy-Item $msiGui.FullName -Destination "..\$out\MusicDownloader-GUI-$ver-$arch.msi" -Force
           }
           Pop-Location
 
-      - name: Package Linux (.tar.gz)
+          cmake -S . -B build-cli-msi -A ${{ matrix.cmake_arch }} -DBUILD_CLI=ON -DBUILD_GUI=OFF -DBUILD_EXAMPLES=OFF
+          cmake --build build-cli-msi --config Release --parallel
+          Push-Location build-cli-msi
+          cpack -G WIX -C Release
+          $msiCli = Get-ChildItem -Filter "*.msi" | Select-Object -First 1
+          if ($msiCli) {
+            Copy-Item $msiCli.FullName -Destination "..\$out\MusicDownloader-CLI-$ver-$arch.msi" -Force
+          }
+          Pop-Location
+
+      - name: Package Linux (CLI & GUI: .tar.gz)
         if: runner.os == 'Linux'
         shell: bash
         run: |
           VER="${{ steps.ver.outputs.version }}"
-          mkdir -p dist/stage dist/out-linux
-          find build -maxdepth 3 -type f \( -name "musicdl" -o -name "musicdl-gui" \) -exec cp {} dist/stage/ \;
-          cp README.md LICENSE packaging/linux/musicdownloader.service dist/stage/
-          tar -czf "dist/out-linux/MusicDownloader-${VER}-linux-x86_64.tar.gz" -C dist/stage .
+          mkdir -p dist/stage-cli dist/stage-gui dist/out-linux
+          find build -maxdepth 3 -type f -name "musicdl" -exec cp {} dist/stage-cli/ \;
+          cp README.md LICENSE dist/stage-cli/
+          tar -czf "dist/out-linux/MusicDownloader-CLI-${VER}-linux-x86_64.tar.gz" -C dist/stage-cli .
 
-      - name: Package macOS (.dmg)
+          find build -maxdepth 3 -type f \( -name "musicdl" -o -name "musicdl-gui" \) -exec cp {} dist/stage-gui/ \;
+          cp README.md LICENSE packaging/linux/musicdownloader.service dist/stage-gui/
+          tar -czf "dist/out-linux/MusicDownloader-GUI-${VER}-linux-x86_64.tar.gz" -C dist/stage-gui .
+
+      - name: Package macOS (CLI & GUI: .dmg)
         if: runner.os == 'macOS'
         shell: bash
         run: |
           VER="${{ steps.ver.outputs.version }}"
-          mkdir -p dist/stage dist/out-macos
+          mkdir -p dist/stage-cli dist/stage-gui dist/out-macos
+          find build -maxdepth 3 -type f -name "musicdl" -exec cp {} dist/stage-cli/ \;
+          cp README.md LICENSE dist/stage-cli/
+          hdiutil create -volname "MusicDownloader CLI ${VER}" -srcfolder dist/stage-cli -ov -format UDZO \
+            "dist/out-macos/MusicDownloader-CLI-${VER}-macos-arm64.dmg"
+
           if [ -d build/musicdl-gui.app ]; then
-            cp -R build/musicdl-gui.app dist/stage/
-            "$(brew --prefix qt@6)/bin/macdeployqt" dist/stage/musicdl-gui.app
+            cp -R build/musicdl-gui.app dist/stage-gui/
+            "$(brew --prefix qt@6)/bin/macdeployqt" dist/stage-gui/musicdl-gui.app
           fi
-          find build -maxdepth 3 -type f -name "musicdl" -exec cp {} dist/stage/ \;
-          cp README.md LICENSE packaging/macos/com.syntx34.musicdownloader.plist dist/stage/
-          hdiutil create -volname "MusicDownloader ${VER}" -srcfolder dist/stage -ov -format UDZO \
-            "dist/out-macos/MusicDownloader-${VER}-macos-arm64.dmg"
+          find build -maxdepth 3 -type f -name "musicdl" -exec cp {} dist/stage-gui/ \;
+          cp README.md LICENSE packaging/macos/com.syntx34.musicdownloader.plist dist/stage-gui/
+          hdiutil create -volname "MusicDownloader GUI ${VER}" -srcfolder dist/stage-gui -ov -format UDZO \
+            "dist/out-macos/MusicDownloader-GUI-${VER}-macos-arm64.dmg"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
