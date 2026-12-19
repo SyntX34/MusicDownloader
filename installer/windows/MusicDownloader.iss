@@ -1,11 +1,23 @@
 ; Inno Setup Script for MusicDownloader
 ; Developed by SyntX34 - Copyright (C) 2026 SyntX34
 
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.0"
+#endif
+#ifndef MyArch
+  #define MyArch "x64"
+#endif
+#ifndef MySourceDir
+  #define MySourceDir "..\..\dist\windows-x64"
+#endif
+#ifndef MyOutputDir
+  #define MyOutputDir "..\..\dist\installer"
+#endif
+
 #define MyAppName "MusicDownloader"
-#define MyAppVersion "1.0.0"
 #define MyAppPublisher "SyntX34"
 #define MyAppURL "https://github.com/SyntX34/MusicDownloader"
-#define MyAppExeName "musicdl-gui.exe"
+#define MyAppExeName "musicdl.exe"
 
 [Setup]
 AppId={{8D6B4A2E-7C51-4F8B-9C1A-3E5D8A9F1034}
@@ -21,8 +33,8 @@ DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
-OutputDir=..\..\dist\installer
-OutputBaseFilename=MusicDownloader-Setup-{#MyAppVersion}
+OutputDir={#MyOutputDir}
+OutputBaseFilename=MusicDownloaderSetup-{#MyAppVersion}-{#MyArch}
 SetupIconFile=..\..\resources\icons\app_icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2
@@ -38,7 +50,7 @@ Name: "autostart"; Description: "Launch MusicDownloader automatically when Windo
 Name: "addpath"; Description: "Add musicdl CLI to user PATH"; GroupDescription: "System Integration:"
 
 [Files]
-Source: "..\..\dist\windows-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#MySourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

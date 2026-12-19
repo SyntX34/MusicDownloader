@@ -16,26 +16,44 @@ permissions:
   contents: write
 
 jobs:
-  build-cli-and-gui:
+  build:
     name: Build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: linux-x64
-            os: ubuntu-latest
-            build_gui: "ON"
           - name: windows-x64
             os: windows-latest
+            arch: x64
+            cmake_arch: x64
             build_gui: "OFF"
+          - name: windows-x86
+            os: windows-latest
+            arch: x86
+            cmake_arch: Win32
+            build_gui: "OFF"
+          - name: linux-x86_64
+            os: ubuntu-latest
+            arch: x86_64
+            cmake_arch: ""
+            build_gui: "ON"
           - name: macos-arm64
             os: macos-latest
+            arch: arm64
+            cmake_arch: ""
             build_gui: "OFF"
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Read version
+        id: ver
+        shell: bash
+        run: |
+          VER=$(tr -d ' \r\n' < version.txt)
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -43,31 +61,86 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build qt6-base-dev libcurl4-openssl-dev
 
-      - name: Configure CMake
+      - name: Configure CMake (Windows)
+        if: runner.os == 'Windows'
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_CLI=ON -DBUILD_GUI=${{ matrix.build_gui }}
+          cmake -S . -B build -G "Visual Studio 17 2022" -A ${{ matrix.cmake_arch }} `
+            -DBUILD_CLI=ON -DBUILD_GUI=${{ matrix.build_gui }} -DBUILD_EXAMPLES=ON
+
+      - name: Configure CMake (Linux / macOS)
+        if: runner.os != 'Windows'
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_CLI=ON -DBUILD_GUI=${{ matrix.build_gui }} -DBUILD_EXAMPLES=ON
 
       - name: Build
         run: |
           cmake --build build --config Release --parallel
 
-      - name: Package artifacts
+      - name: Package Windows (.zip, .exe installer, .msi)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          $arch = "${{ matrix.arch }}"
+          $stage = "dist/stage-$arch"
+          $out = "dist/out-$arch"
+          New-Item -ItemType Directory -Force -Path $stage, $out | Out-Null
+
+          Get-ChildItem -Path build -Recurse -Include "musicdl.exe","musicdl-gui.exe" | ForEach-Object {
+            Copy-Item $_.FullName -Destination $stage -Force
+          }
+          Copy-Item README.md, LICENSE -Destination $stage -Force
+
+          # 1. Portable ZIP
+          Compress-Archive -Path "$stage\*" -DestinationPath "$out\MusicDownloader-$ver-windows-$arch.zip" -Force
+
+          # 2. Inno Setup EXE installer
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (Test-Path $iscc) {
+            & $iscc "/DMyAppVersion=$ver" "/DMyArch=$arch" "/DMySourceDir=..\..\$stage" "/DMyOutputDir=..\..\$out" "installer\windows\MusicDownloader.iss"
+          }
+
+          # 3. WiX MSI installer via CPack
+          Push-Location build
+          cpack -G WIX -C Release
+          $msi = Get-ChildItem -Filter "*.msi" | Select-Object -First 1
+          if ($msi) {
+            Copy-Item $msi.FullName -Destination "..\$out\MusicDownloader-$ver-$arch.msi" -Force
+          }
+          Pop-Location
+
+      - name: Package Linux (.tar.gz)
+        if: runner.os == 'Linux'
         shell: bash
         run: |
-          mkdir -p dist/${{ matrix.name }}
-          find build -maxdepth 3 -type f \( -name "musicdl" -o -name "musicdl.exe" -o -name "musicdl-gui" -o -name "musicdl-gui.exe" \) -exec cp {} dist/${{ matrix.name }}/ \;
-          cp README.md LICENSE dist/${{ matrix.name }}/
+          VER="${{ steps.ver.outputs.version }}"
+          mkdir -p dist/stage dist/out-linux
+          find build -maxdepth 3 -type f \( -name "musicdl" -o -name "musicdl-gui" \) -exec cp {} dist/stage/ \;
+          cp README.md LICENSE packaging/linux/musicdownloader.service dist/stage/
+          tar -czf "dist/out-linux/MusicDownloader-${VER}-linux-x86_64.tar.gz" -C dist/stage .
 
-      - name: Upload build artifact
+      - name: Package macOS (.dmg)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          mkdir -p dist/stage dist/out-macos
+          find build -maxdepth 3 -type f \( -name "musicdl" -o -name "musicdl-gui" \) -exec cp {} dist/stage/ \;
+          cp README.md LICENSE packaging/macos/com.syntx34.musicdownloader.plist dist/stage/
+          hdiutil create -volname "MusicDownloader ${VER}" -srcfolder dist/stage -ov -format UDZO \
+            "dist/out-macos/MusicDownloader-${VER}-macos-arm64.dmg"
+
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: musicdl-${{ matrix.name }}
-          path: dist/${{ matrix.name }}
+          name: release-${{ matrix.name }}
+          path: dist/out-*/*
 
   release:
     name: Create GitHub Release
     if: github.event_name == 'workflow_dispatch'
-    needs: build-cli-and-gui
+    needs: build
     runs-on: ubuntu-latest
 
     steps:
@@ -76,19 +149,22 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Download build artifacts
+      - name: Download all release artifacts
         uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          path: downloaded_artifacts
+          merge-multiple: true
 
-      - name: Archive release bundles
+      - name: Generate SHA256 checksums
         shell: bash
         run: |
           mkdir -p release_assets
-          for dir in artifacts/*; do
-            name=$(basename "$dir")
-            tar -czf "release_assets/${name}.tar.gz" -C "$dir" .
+          cp downloaded_artifacts/* release_assets/
+          cd release_assets
+          for f in *; do
+            sha256sum "$f" > "${f}.sha256"
           done
+          ls -la
 
       - name: Determine Release Tag
         id: version_step
