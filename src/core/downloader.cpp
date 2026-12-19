@@ -528,8 +528,21 @@ void Downloader::ProcessTask(uint64_t task_id) {
     if (cfg.embed_metadata) {
         args.push_back("--embed-metadata");
     }
-    if (cfg.embed_thumbnail) {
+    if (cfg.embed_thumbnail && cfg.audio_format != "wav") {
         args.push_back("--embed-thumbnail");
+    }
+
+    if (cfg.download_subtitles) {
+        std::string lang = cfg.subtitle_lang.empty() ? "en" : cfg.subtitle_lang;
+        args.push_back("--write-subs");
+        args.push_back("--write-auto-subs");
+        args.push_back("--sub-langs");
+        args.push_back(lang);
+        args.push_back("--convert-subs");
+        args.push_back("srt");
+        if (cfg.media_type == "video") {
+            args.push_back("--embed-subs");
+        }
     }
 
     std::string ff_meta;

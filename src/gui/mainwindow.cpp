@@ -180,6 +180,20 @@ QWidget* MainWindow::BuildDownloadsPage() {
     media_row->addWidget(dl_format_combo_);
     media_row->addWidget(new QLabel("Quality:"));
     media_row->addWidget(dl_quality_combo_);
+
+    dl_subs_check_ = new QCheckBox("Subtitles");
+    dl_subs_check_->setChecked(settings_.download_subtitles);
+    dl_sub_lang_combo_ = new QComboBox();
+    dl_sub_lang_combo_->setEditable(true);
+    dl_sub_lang_combo_->addItems({"en", "en,es", "ja", "ko", "fr", "de", "hi", "ne", "all"});
+    dl_sub_lang_combo_->setCurrentText(QString::fromStdString(settings_.subtitle_lang));
+    dl_sub_lang_combo_->setEnabled(settings_.download_subtitles);
+    dl_sub_lang_combo_->setFixedWidth(92);
+    connect(dl_subs_check_, &QCheckBox::toggled, dl_sub_lang_combo_, &QComboBox::setEnabled);
+
+    media_row->addSpacing(8);
+    media_row->addWidget(dl_subs_check_);
+    media_row->addWidget(dl_sub_lang_combo_);
     media_row->addStretch();
     card_layout->addLayout(media_row);
 
@@ -569,7 +583,7 @@ void MainWindow::HandleStartDownload() {
         return;
     }
 
-    /* Apply selected mode, format, and quality before enqueueing */
+    /* Apply selected mode, format, quality, and subtitle options before enqueueing */
     bool is_video = (dl_mode_combo_->currentText() == "Video");
     settings_.media_type = is_video ? "video" : "audio";
     if (is_video) {
@@ -579,6 +593,9 @@ void MainWindow::HandleStartDownload() {
         settings_.audio_format = dl_format_combo_->currentText().toStdString();
         settings_.audio_bitrate_kbps = dl_quality_combo_->currentText().split(' ').first().toInt();
     }
+    settings_.download_subtitles = dl_subs_check_->isChecked();
+    QString sub_lang = dl_sub_lang_combo_->currentText().trimmed();
+    settings_.subtitle_lang = sub_lang.isEmpty() ? "en" : sub_lang.toStdString();
     SettingsManager::Save(settings_);
     downloader_->UpdateSettings(settings_);
 

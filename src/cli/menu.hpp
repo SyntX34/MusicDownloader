@@ -15,7 +15,9 @@ public:
         const std::string& output_dir,
         const std::string& media_type_override = "",
         const std::string& format_override = "",
-        const std::string& quality_override = "");
+        const std::string& quality_override = "",
+        int subs_override = -1,
+        const std::string& sub_lang_override = "");
     static int RunNetwork();
     static int RunHistory();
     static int RunUpdate();

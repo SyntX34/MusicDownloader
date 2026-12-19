@@ -118,6 +118,10 @@ AppSettings SettingsManager::Load() {
             settings.video_format = val;
         } else if (key == "video_quality" && !val.empty()) {
             settings.video_quality = val;
+        } else if (key == "download_subtitles") {
+            settings.download_subtitles = (val == "1" || val == "true");
+        } else if (key == "subtitle_lang" && !val.empty()) {
+            settings.subtitle_lang = val;
         } else if (key == "filename_template" && !val.empty()) {
             settings.filename_template = val;
         } else if (key == "strip_quality_tags") {
@@ -168,6 +172,8 @@ bool SettingsManager::Save(const AppSettings& settings) {
     out << "audio_bitrate_kbps=" << settings.audio_bitrate_kbps << "\n";
     out << "video_format=" << settings.video_format << "\n";
     out << "video_quality=" << settings.video_quality << "\n";
+    out << "download_subtitles=" << (settings.download_subtitles ? "true" : "false") << "\n";
+    out << "subtitle_lang=" << settings.subtitle_lang << "\n";
     out << "filename_template=" << settings.filename_template << "\n";
     out << "strip_quality_tags=" << (settings.strip_quality_tags ? "true" : "false") << "\n";
     out << "custom_artist=" << settings.custom_artist << "\n";

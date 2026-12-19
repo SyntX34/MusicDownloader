@@ -58,8 +58,10 @@ void PrintSettingsMenu(AppSettings& settings) {
                   << "[9]  Custom Artist tag    : " << (settings.custom_artist.empty() ? "(source default)" : settings.custom_artist) << "\n"
                   << "[10] Custom Album tag     : " << (settings.custom_album.empty() ? "(source default)" : settings.custom_album) << "\n"
                   << "[11] Prevent duplicates   : " << (settings.prevent_duplicates ? "Enabled" : "Disabled") << "\n"
-                  << "[12] Check dependencies\n"
-                  << "[13] Back\n"
+                  << "[12] Download subtitles   : " << (settings.download_subtitles ? "Enabled" : "Disabled") << "\n"
+                  << "[13] Subtitle language    : " << settings.subtitle_lang << " (e.g. en, en,es, all)\n"
+                  << "[14] Check dependencies\n"
+                  << "[15] Back\n"
                   << "Select option: ";
 
         std::string choice = ReadLineTrimmed();
@@ -126,13 +128,23 @@ void PrintSettingsMenu(AppSettings& settings) {
             settings.prevent_duplicates = !settings.prevent_duplicates;
             SettingsManager::Save(settings);
         } else if (choice == "12") {
+            settings.download_subtitles = !settings.download_subtitles;
+            SettingsManager::Save(settings);
+        } else if (choice == "13") {
+            std::cout << "Enter subtitle language(s) (e.g. en, en,es, hi, ne, all): ";
+            std::string lang = ReadLineTrimmed();
+            if (!lang.empty()) {
+                settings.subtitle_lang = lang;
+                SettingsManager::Save(settings);
+            }
+        } else if (choice == "14") {
             auto deps = DependencyManager::CheckAll();
             std::cout << "\n--- Dependencies ---\n";
             for (const auto& d : deps) {
                 std::cout << "  " << std::left << std::setw(10) << d.name << " : "
                           << (d.found ? ("Found (" + d.version + ", source: " + d.install_source + ")") : ("Missing - " + d.install_hint)) << "\n";
             }
-        } else if (choice == "13" || choice.empty()) {
+        } else if (choice == "15" || choice.empty()) {
             break;
         }
     }
@@ -153,6 +165,8 @@ void CliApp::PrintHelp() {
               << "  --audio | --video                      Select audio or video mode\n"
               << "  --format <ext>                         Audio: mp3/m4a/flac/opus/wav/aac/ogg | Video: mp4/mkv/webm/mov\n"
               << "  --quality <val>                        Audio: 320/256/192/128/96/64 | Video: best/2160p/1440p/1080p/720p/480p/360p\n"
+              << "  --subs | --no-subs                     Enable or disable subtitle download (.srt)\n"
+              << "  --sub-lang <lang>                      Subtitle language code(s), e.g. en, en,es, all\n"
               << "  -o, --output <DIR>                     Override output directory\n"
               << "  --version | --help                     Show version or help\n\n"
               << "Note: Download only content you are authorized to download.\n";
@@ -168,7 +182,9 @@ int CliApp::RunDownload(
     const std::string& output_dir,
     const std::string& media_type_override,
     const std::string& format_override,
-    const std::string& quality_override) {
+    const std::string& quality_override,
+    int subs_override,
+    const std::string& sub_lang_override) {
     if (urls.empty()) {
         std::cerr << "Error: No URL provided.\n";
         return 1;
@@ -194,6 +210,12 @@ int CliApp::RunDownload(
         } else {
             try { settings.audio_bitrate_kbps = std::stoi(quality_override); } catch (...) {}
         }
+    }
+    if (subs_override >= 0) {
+        settings.download_subtitles = (subs_override == 1);
+    }
+    if (!sub_lang_override.empty()) {
+        settings.subtitle_lang = sub_lang_override;
     }
 
     auto ytdlp = DependencyManager::CheckYtDlp();

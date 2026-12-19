@@ -84,6 +84,8 @@ private:
     QComboBox* dl_mode_combo_ = nullptr;
     QComboBox* dl_format_combo_ = nullptr;
     QComboBox* dl_quality_combo_ = nullptr;
+    QCheckBox* dl_subs_check_ = nullptr;
+    QComboBox* dl_sub_lang_combo_ = nullptr;
     QPushButton* dl_start_btn_ = nullptr;
     QCheckBox* playlist_checkbox_ = nullptr;
     QVBoxLayout* queue_layout_ = nullptr;

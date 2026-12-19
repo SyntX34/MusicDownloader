@@ -23,6 +23,8 @@ int main(int argc, char* argv[]) {
     std::string media_type;
     std::string format_opt;
     std::string quality_opt;
+    int subs_opt = -1;
+    std::string sub_lang_opt;
     std::vector<std::string> positional;
 
     for (int i = 2; i < argc; ++i) {
@@ -37,6 +39,13 @@ int main(int argc, char* argv[]) {
             format_opt = argv[++i];
         } else if ((arg == "-q" || arg == "--quality") && i + 1 < argc) {
             quality_opt = argv[++i];
+        } else if (arg == "--subs") {
+            subs_opt = 1;
+        } else if (arg == "--no-subs") {
+            subs_opt = 0;
+        } else if (arg == "--sub-lang" && i + 1 < argc) {
+            sub_lang_opt = argv[++i];
+            subs_opt = 1;
         } else {
             positional.push_back(arg);
         }
@@ -51,10 +60,10 @@ int main(int argc, char* argv[]) {
         return 0;
     }
     if (cmd == "download") {
-        return musicdl::CliApp::RunDownload(positional, false, output_dir, media_type, format_opt, quality_opt);
+        return musicdl::CliApp::RunDownload(positional, false, output_dir, media_type, format_opt, quality_opt, subs_opt, sub_lang_opt);
     }
     if (cmd == "playlist") {
-        return musicdl::CliApp::RunDownload(positional, true, output_dir, media_type, format_opt, quality_opt);
+        return musicdl::CliApp::RunDownload(positional, true, output_dir, media_type, format_opt, quality_opt, subs_opt, sub_lang_opt);
     }
     if (cmd == "network") {
         return musicdl::CliApp::RunNetwork();
