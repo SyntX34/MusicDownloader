@@ -1,0 +1,143 @@
+#include "musicdl/settings.hpp"
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace musicdl {
+
+namespace {
+
+std::string Trim(const std::string& s) {
+    size_t start = s.find_first_not_of(" \t\r\n");
+    if (start == std::string::npos) {
+        return {};
+    }
+    size_t end = s.find_last_not_of(" \t\r\n");
+    return s.substr(start, end - start + 1);
+}
+
+} /* namespace */
+
+std::string SettingsManager::GetConfigDir() {
+    std::filesystem::path base;
+#ifdef _WIN32
+    const char* appdata = std::getenv("APPDATA");
+    if (appdata && *appdata) {
+        base = std::filesystem::path(appdata) / "MusicDownloader";
+    } else {
+        base = std::filesystem::current_path() / ".musicdl";
+    }
+#elif defined(__APPLE__)
+    const char* home = std::getenv("HOME");
+    if (home && *home) {
+        base = std::filesystem::path(home) / "Library" / "Application Support" / "MusicDownloader";
+    } else {
+        base = std::filesystem::current_path() / ".musicdl";
+    }
+#else
+    const char* xdg = std::getenv("XDG_CONFIG_HOME");
+    const char* home = std::getenv("HOME");
+    if (xdg && *xdg) {
+        base = std::filesystem::path(xdg) / "MusicDownloader";
+    } else if (home && *home) {
+        base = std::filesystem::path(home) / ".config" / "MusicDownloader";
+    } else {
+        base = std::filesystem::current_path() / ".musicdl";
+    }
+#endif
+    std::error_code ec;
+    std::filesystem::create_directories(base, ec);
+    return base.u8string();
+}
+
+std::string SettingsManager::GetSettingsPath() {
+    return (std::filesystem::u8path(GetConfigDir()) / "settings.ini").u8string();
+}
+
+std::string SettingsManager::GetHistoryPath() {
+    return (std::filesystem::u8path(GetConfigDir()) / "history.tsv").u8string();
+}
+
+std::string SettingsManager::GetArchivePath() {
+    return (std::filesystem::u8path(GetConfigDir()) / "downloaded_archive.txt").u8string();
+}
+
+AppSettings SettingsManager::Load() {
+    AppSettings settings;
+    std::ifstream in(std::filesystem::u8path(GetSettingsPath()));
+    if (!in.is_open()) {
+        EnsureOutputDirectory(settings.output_dir);
+        return settings;
+    }
+
+    std::string line;
+    while (std::getline(in, line)) {
+        line = Trim(line);
+        if (line.empty() || line[0] == '#') {
+            continue;
+        }
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) {
+            continue;
+        }
+        std::string key = Trim(line.substr(0, eq));
+        std::string val = Trim(line.substr(eq + 1));
+
+        if (key == "output_dir" && !val.empty()) {
+            settings.output_dir = val;
+        } else if (key == "audio_format" && !val.empty()) {
+            settings.audio_format = val;
+        } else if (key == "audio_bitrate_kbps") {
+            try { settings.audio_bitrate_kbps = std::stoi(val); } catch (...) {}
+        } else if (key == "prevent_duplicates") {
+            settings.prevent_duplicates = (val == "1" || val == "true");
+        } else if (key == "embed_metadata") {
+            settings.embed_metadata = (val == "1" || val == "true");
+        } else if (key == "embed_thumbnail") {
+            settings.embed_thumbnail = (val == "1" || val == "true");
+        } else if (key == "max_retries") {
+            try { settings.max_retries = std::stoi(val); } catch (...) {}
+        } else if (key == "network_refresh_seconds") {
+            try { settings.network_refresh_seconds = std::stoi(val); } catch (...) {}
+        } else if (key == "theme" && (val == "dark" || val == "light")) {
+            settings.theme = val;
+        }
+    }
+
+    EnsureOutputDirectory(settings.output_dir);
+    return settings;
+}
+
+bool SettingsManager::Save(const AppSettings& settings) {
+    EnsureOutputDirectory(settings.output_dir);
+    std::ofstream out(std::filesystem::u8path(GetSettingsPath()), std::ios::trunc);
+    if (!out.is_open()) {
+        return false;
+    }
+    out << "output_dir=" << settings.output_dir << "\n";
+    out << "audio_format=" << settings.audio_format << "\n";
+    out << "audio_bitrate_kbps=" << settings.audio_bitrate_kbps << "\n";
+    out << "prevent_duplicates=" << (settings.prevent_duplicates ? "true" : "false") << "\n";
+    out << "embed_metadata=" << (settings.embed_metadata ? "true" : "false") << "\n";
+    out << "embed_thumbnail=" << (settings.embed_thumbnail ? "true" : "false") << "\n";
+    out << "max_retries=" << settings.max_retries << "\n";
+    out << "network_refresh_seconds=" << settings.network_refresh_seconds << "\n";
+    out << "theme=" << settings.theme << "\n";
+    return out.good();
+}
+
+bool SettingsManager::EnsureOutputDirectory(const std::string& path) {
+    if (path.empty()) {
+        return false;
+    }
+    std::error_code ec;
+    std::filesystem::path dir = std::filesystem::u8path(path);
+    if (std::filesystem::exists(dir, ec)) {
+        return std::filesystem::is_directory(dir, ec);
+    }
+    return std::filesystem::create_directories(dir, ec);
+}
+
+} /* namespace musicdl */

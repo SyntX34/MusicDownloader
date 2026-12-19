@@ -1,0 +1,143 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [ main, master, dev ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      custom_tag:
+        description: 'Optional custom release tag override'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-cli-and-gui:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-latest
+            build_gui: "ON"
+          - name: windows-x64
+            os: windows-latest
+            build_gui: "OFF"
+          - name: macos-arm64
+            os: macos-latest
+            build_gui: "OFF"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build qt6-base-dev libcurl4-openssl-dev
+
+      - name: Configure CMake
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_CLI=ON -DBUILD_GUI=${{ matrix.build_gui }}
+
+      - name: Build
+        run: |
+          cmake --build build --config Release --parallel
+
+      - name: Package artifacts
+        shell: bash
+        run: |
+          mkdir -p dist/${{ matrix.name }}
+          find build -maxdepth 3 -type f \( -name "musicdl" -o -name "musicdl.exe" -o -name "musicdl-gui" -o -name "musicdl-gui.exe" \) -exec cp {} dist/${{ matrix.name }}/ \;
+          cp README.md LICENSE dist/${{ matrix.name }}/
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: musicdl-${{ matrix.name }}
+          path: dist/${{ matrix.name }}
+
+  release:
+    name: Create GitHub Release
+    if: github.event_name == 'workflow_dispatch'
+    needs: build-cli-and-gui
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Archive release bundles
+        shell: bash
+        run: |
+          mkdir -p release_assets
+          for dir in artifacts/*; do
+            name=$(basename "$dir")
+            tar -czf "release_assets/${name}.tar.gz" -C "$dir" .
+          done
+
+      - name: Determine Release Tag
+        id: version_step
+        shell: bash
+        run: |
+          if [ -n "${{ github.event.inputs.custom_tag }}" ]; then
+            FINAL_TAG="${{ github.event.inputs.custom_tag }}"
+            IS_PRERELEASE="false"
+          else
+            BASE_VER=$(tr -d ' \r\n' < version.txt)
+            BASE_TAG="v${BASE_VER}"
+            git fetch --tags
+
+            if ! git rev-parse "$BASE_TAG" >/dev/null 2>&1; then
+              FINAL_TAG="$BASE_TAG"
+              IS_PRERELEASE="false"
+            else
+              COUNT=1
+              while git rev-parse "${BASE_TAG}-prerelease.${COUNT}" >/dev/null 2>&1; do
+                COUNT=$((COUNT + 1))
+              done
+              FINAL_TAG="${BASE_TAG}-prerelease.${COUNT}"
+              IS_PRERELEASE="true"
+            fi
+          fi
+
+          echo "tag=$FINAL_TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Changelog
+        id: changelog
+        shell: bash
+        run: |
+          PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          RANGE="${PREV_TAG:+${PREV_TAG}..}HEAD"
+          REPO="${{ github.repository }}"
+
+          {
+            echo "### Changes in this Release"
+            git log "$RANGE" --pretty=format:"%H|%h|%s|%an" | while IFS='|' read -r full short subject author; do
+              echo "* ${subject} ([${short}](https://github.com/${REPO}/commit/${full})) by [@${author}](https://github.com/${author})"
+            done
+          } > release_notes.md
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version_step.outputs.tag }}
+          name: MusicDownloader ${{ steps.version_step.outputs.tag }}
+          body_path: release_notes.md
+          prerelease: ${{ steps.version_step.outputs.prerelease == 'true' }}
+          files: release_assets/*

@@ -1,0 +1,589 @@
+#include "musicdl/downloader.hpp"
+#include "musicdl/dependencies.hpp"
+#include "musicdl/history.hpp"
+#include "musicdl/network.hpp"
+#include "musicdl/process.hpp"
+#include "musicdl/settings.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <iomanip>
+#include <sstream>
+
+namespace musicdl {
+
+namespace {
+
+std::string Trim(const std::string& s) {
+    size_t start = s.find_first_not_of(" \t\r\n");
+    if (start == std::string::npos) {
+        return {};
+    }
+    size_t end = s.find_last_not_of(" \t\r\n");
+    return s.substr(start, end - start + 1);
+}
+
+std::string ToLower(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return s;
+}
+
+std::string UrlEncode(const std::string& value) {
+    std::ostringstream escaped;
+    escaped.fill('0');
+    escaped << std::hex;
+    for (unsigned char c : value) {
+        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+            escaped << c;
+        } else {
+            escaped << std::uppercase << '%' << std::setw(2) << static_cast<int>(c) << std::nouppercase;
+        }
+    }
+    return escaped.str();
+}
+
+std::string ExtractJsonField(const std::string& json, const std::string& key) {
+    std::string pattern = "\"" + key + "\"";
+    size_t pos = json.find(pattern);
+    if (pos == std::string::npos) {
+        return {};
+    }
+    pos = json.find(':', pos + pattern.size());
+    if (pos == std::string::npos) {
+        return {};
+    }
+    pos = json.find('"', pos + 1);
+    if (pos == std::string::npos) {
+        return {};
+    }
+    ++pos;
+    std::string out;
+    while (pos < json.size()) {
+        char c = json[pos++];
+        if (c == '\\' && pos < json.size()) {
+            char next = json[pos++];
+            if (next == '"' || next == '\\' || next == '/') {
+                out.push_back(next);
+            }
+        } else if (c == '"') {
+            break;
+        } else {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> Split(const std::string& s, char delim) {
+    std::vector<std::string> parts;
+    std::stringstream ss(s);
+    std::string item;
+    while (std::getline(ss, item, delim)) {
+        parts.push_back(Trim(item));
+    }
+    return parts;
+}
+
+} /* namespace */
+
+Downloader::Downloader(const AppSettings& settings)
+    : settings_(settings) {
+    worker_ = std::thread(&Downloader::WorkerLoop, this);
+}
+
+Downloader::~Downloader() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stop_worker_ = true;
+        for (auto& kv : cancel_flags_) {
+            if (kv.second) {
+                kv.second->store(true);
+            }
+        }
+    }
+    cv_.notify_all();
+    if (worker_.joinable()) {
+        worker_.join();
+    }
+}
+
+void Downloader::UpdateSettings(const AppSettings& settings) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    settings_ = settings;
+}
+
+void Downloader::SetTaskCallback(TaskCallback cb) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    task_callback_ = std::move(cb);
+}
+
+void Downloader::SetLogCallback(LogCallback cb) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    log_callback_ = std::move(cb);
+}
+
+std::string Downloader::DetectPlatform(const std::string& url) {
+    std::string lower = ToLower(url);
+    if (lower.find("youtube.com") != std::string::npos || lower.find("youtu.be") != std::string::npos) {
+        return "YouTube";
+    }
+    if (lower.find("open.spotify.com") != std::string::npos || lower.find("spotify.com") != std::string::npos) {
+        return "Spotify";
+    }
+    if (lower.find("facebook.com") != std::string::npos || lower.find("fb.watch") != std::string::npos) {
+        return "Facebook";
+    }
+    if (lower.find("instagram.com") != std::string::npos) {
+        return "Instagram";
+    }
+    if (lower.find("soundcloud.com") != std::string::npos) {
+        return "SoundCloud";
+    }
+    if (lower.find("tiktok.com") != std::string::npos) {
+        return "TikTok";
+    }
+    if (lower.find("bandcamp.com") != std::string::npos) {
+        return "Bandcamp";
+    }
+    if (lower.find("vimeo.com") != std::string::npos) {
+        return "Vimeo";
+    }
+    if (lower.find("twitter.com") != std::string::npos || lower.find("x.com") != std::string::npos) {
+        return "X / Twitter";
+    }
+    return "Web Audio";
+}
+
+std::string Downloader::ResolveSourceUrl(const std::string& url, std::string& out_title) {
+    std::string lower = ToLower(url);
+    if (lower.find("open.spotify.com/track/") != std::string::npos) {
+        std::string oembed_url = "https://open.spotify.com/oembed?url=" + UrlEncode(url);
+        auto resp = NetworkClient::HttpGet(oembed_url, 6000);
+        if (resp.ok) {
+            std::string title = ExtractJsonField(resp.body, "title");
+            if (!title.empty()) {
+                out_title = title;
+                return "ytsearch1:" + title + " audio";
+            }
+        }
+    }
+    return url;
+}
+
+uint64_t Downloader::Enqueue(const std::string& url, bool is_playlist, const std::string& custom_output_dir) {
+    std::string clean_url = Trim(url);
+    if (clean_url.empty()) {
+        return 0;
+    }
+
+    DownloadTask task;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        task.id = next_id_++;
+        task.url = clean_url;
+        task.title = "[" + DetectPlatform(clean_url) + "] " + clean_url;
+        task.output_dir = custom_output_dir.empty() ? settings_.output_dir : custom_output_dir;
+        task.is_playlist = is_playlist;
+        task.status = DownloadStatus::Queued;
+        task.max_retries = settings_.max_retries;
+
+        tasks_.push_back(task);
+        queue_.push_back(task.id);
+        cancel_flags_[task.id] = std::make_shared<std::atomic<bool>>(false);
+    }
+
+    NotifyTask(task);
+    cv_.notify_one();
+    return task.id;
+}
+
+std::vector<uint64_t> Downloader::EnqueueMultiple(
+    const std::vector<std::string>& urls,
+    bool is_playlist,
+    const std::string& custom_output_dir) {
+    std::vector<uint64_t> ids;
+    for (const auto& url : urls) {
+        uint64_t id = Enqueue(url, is_playlist, custom_output_dir);
+        if (id != 0) {
+            ids.push_back(id);
+        }
+    }
+    return ids;
+}
+
+bool Downloader::CancelTask(uint64_t task_id) {
+    DownloadTask snapshot;
+    bool updated = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = cancel_flags_.find(task_id);
+        if (it != cancel_flags_.end() && it->second) {
+            it->second->store(true);
+        }
+        for (auto& t : tasks_) {
+            if (t.id == task_id &&
+                (t.status == DownloadStatus::Queued ||
+                 t.status == DownloadStatus::Downloading ||
+                 t.status == DownloadStatus::Converting)) {
+                t.status = DownloadStatus::Cancelled;
+                snapshot = t;
+                updated = true;
+                break;
+            }
+        }
+    }
+    if (updated) {
+        NotifyTask(snapshot);
+    }
+    return updated;
+}
+
+void Downloader::CancelAll() {
+    std::vector<DownloadTask> snapshots;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        queue_.clear();
+        for (auto& kv : cancel_flags_) {
+            if (kv.second) {
+                kv.second->store(true);
+            }
+        }
+        for (auto& t : tasks_) {
+            if (t.status == DownloadStatus::Queued ||
+                t.status == DownloadStatus::Downloading ||
+                t.status == DownloadStatus::Converting) {
+                t.status = DownloadStatus::Cancelled;
+                snapshots.push_back(t);
+            }
+        }
+    }
+    for (const auto& s : snapshots) {
+        NotifyTask(s);
+    }
+}
+
+bool Downloader::RetryTask(uint64_t task_id) {
+    DownloadTask snapshot;
+    bool queued = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto& t : tasks_) {
+            if (t.id == task_id &&
+                (t.status == DownloadStatus::Failed || t.status == DownloadStatus::Cancelled)) {
+                t.status = DownloadStatus::Queued;
+                t.progress_percent = 0.0;
+                t.speed.clear();
+                t.eta.clear();
+                t.error_message.clear();
+                t.retries_used = 0;
+                cancel_flags_[task_id] = std::make_shared<std::atomic<bool>>(false);
+                queue_.push_back(task_id);
+                snapshot = t;
+                queued = true;
+                break;
+            }
+        }
+    }
+    if (queued) {
+        NotifyTask(snapshot);
+        cv_.notify_one();
+    }
+    return queued;
+}
+
+void Downloader::WaitUntilIdle() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    idle_cv_.wait(lock, [this]() { return queue_.empty() && !active_; });
+}
+
+std::vector<DownloadTask> Downloader::GetTasks() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return tasks_;
+}
+
+bool Downloader::HasActiveTasks() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return active_ || !queue_.empty();
+}
+
+void Downloader::NotifyTask(const DownloadTask& task) {
+    TaskCallback cb;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        cb = task_callback_;
+    }
+    if (cb) {
+        cb(task);
+    }
+}
+
+void Downloader::WorkerLoop() {
+    while (true) {
+        uint64_t task_id = 0;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            cv_.wait(lock, [this]() { return stop_worker_ || !queue_.empty(); });
+            if (stop_worker_) {
+                break;
+            }
+            task_id = queue_.front();
+            queue_.pop_front();
+            active_ = true;
+        }
+
+        ProcessTask(task_id);
+
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            active_ = false;
+            if (queue_.empty()) {
+                idle_cv_.notify_all();
+            }
+        }
+    }
+}
+
+void Downloader::ParseProgressLine(DownloadTask& task, const std::string& line) {
+    const std::string prefix = "MUSICDL_PROGRESS|";
+    if (line.rfind(prefix, 0) == 0) {
+        auto parts = Split(line.substr(prefix.size()), '|');
+        if (parts.size() >= 4) {
+            std::string pct = parts[0];
+            if (!pct.empty() && pct.back() == '%') {
+                pct.pop_back();
+            }
+            try {
+                task.progress_percent = std::clamp(std::stod(pct), 0.0, 100.0);
+            } catch (...) {}
+
+            if (parts[1] != "NA" && !parts[1].empty()) {
+                task.speed = parts[1];
+            }
+            if (parts[2] != "NA" && !parts[2].empty()) {
+                task.file_size = parts[2];
+            }
+            if (parts[3] != "NA" && !parts[3].empty()) {
+                task.eta = parts[3];
+            }
+            if (parts.size() >= 5 && parts[4] != "NA" && !parts[4].empty()) {
+                task.title = parts[4];
+            }
+        }
+        return;
+    }
+
+    if (line.find("[ExtractAudio]") != std::string::npos ||
+        line.find("[Metadata]") != std::string::npos ||
+        line.find("[EmbedThumbnail]") != std::string::npos) {
+        task.status = DownloadStatus::Converting;
+        task.progress_percent = 99.0;
+    } else if (line.find("has already been recorded in the archive") != std::string::npos) {
+        task.status = DownloadStatus::Skipped;
+        task.progress_percent = 100.0;
+    }
+}
+
+void Downloader::ProcessTask(uint64_t task_id) {
+    DownloadTask task;
+    AppSettings cfg;
+    std::shared_ptr<std::atomic<bool>> cancel_flag;
+    LogCallback log_cb;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        cfg = settings_;
+        log_cb = log_callback_;
+        cancel_flag = cancel_flags_[task_id];
+        for (const auto& t : tasks_) {
+            if (t.id == task_id) {
+                task = t;
+                break;
+            }
+        }
+    }
+
+    if (task.id == 0 || (cancel_flag && cancel_flag->load())) {
+        return;
+    }
+
+    auto ytdlp = DependencyManager::CheckYtDlp();
+    auto ffmpeg = DependencyManager::CheckFfmpeg();
+    if (!ytdlp.found || !ffmpeg.found) {
+        task.status = DownloadStatus::Failed;
+        task.error_message = !ytdlp.found ? "yt-dlp not found in PATH" : "ffmpeg not found in PATH";
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (auto& t : tasks_) {
+                if (t.id == task_id) {
+                    t = task;
+                    break;
+                }
+            }
+        }
+        NotifyTask(task);
+        return;
+    }
+
+    if (!SettingsManager::EnsureOutputDirectory(task.output_dir)) {
+        task.status = DownloadStatus::Failed;
+        task.error_message = "Failed to create output directory: " + task.output_dir;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (auto& t : tasks_) {
+                if (t.id == task_id) {
+                    t = task;
+                    break;
+                }
+            }
+        }
+        NotifyTask(task);
+        return;
+    }
+
+    if (cfg.prevent_duplicates && !task.is_playlist && HistoryManager::ContainsUrl(task.url)) {
+        task.status = DownloadStatus::Skipped;
+        task.progress_percent = 100.0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (auto& t : tasks_) {
+                if (t.id == task_id) {
+                    t = task;
+                    break;
+                }
+            }
+        }
+        NotifyTask(task);
+        return;
+    }
+
+    std::string resolved_title;
+    task.resolved_source = ResolveSourceUrl(task.url, resolved_title);
+    if (!resolved_title.empty()) {
+        task.title = resolved_title;
+    }
+
+    std::string out_template = (std::filesystem::u8path(task.output_dir) / "%(title)s.%(ext)s").u8string();
+    std::vector<std::string> args = {
+        "-x",
+        "--audio-format", cfg.audio_format,
+        "--audio-quality", std::to_string(cfg.audio_bitrate_kbps) + "K",
+        "--newline",
+        "--no-color",
+        "--ignore-errors",
+        "--progress-template",
+        "download:MUSICDL_PROGRESS|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._total_bytes_str)s|%(progress._eta_str)s|%(info.title)s",
+        "-o", out_template
+    };
+
+    if (task.is_playlist) {
+        args.push_back("--yes-playlist");
+    } else {
+        args.push_back("--no-playlist");
+    }
+
+    if (cfg.embed_metadata) {
+        args.push_back("--embed-metadata");
+    }
+    if (cfg.embed_thumbnail) {
+        args.push_back("--embed-thumbnail");
+    }
+    if (cfg.prevent_duplicates) {
+        args.push_back("--download-archive");
+        args.push_back(SettingsManager::GetArchivePath());
+    }
+
+    args.push_back(task.resolved_source);
+
+    int attempts = std::max(1, task.max_retries + 1);
+    for (int attempt = 0; attempt < attempts; ++attempt) {
+        if (cancel_flag && cancel_flag->load()) {
+            task.status = DownloadStatus::Cancelled;
+            break;
+        }
+
+        task.status = DownloadStatus::Downloading;
+        task.retries_used = attempt;
+        task.error_message.clear();
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (auto& t : tasks_) {
+                if (t.id == task_id) {
+                    t = task;
+                    break;
+                }
+            }
+        }
+        NotifyTask(task);
+
+        bool skipped_in_archive = false;
+        auto res = ProcessRunner::Run(
+            ytdlp.path,
+            args,
+            [&](const std::string& line) {
+                if (log_cb) {
+                    log_cb(task_id, line);
+                }
+                ParseProgressLine(task, line);
+                if (task.status == DownloadStatus::Skipped) {
+                    skipped_in_archive = true;
+                }
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    for (auto& t : tasks_) {
+                        if (t.id == task_id) {
+                            t = task;
+                            break;
+                        }
+                    }
+                }
+                NotifyTask(task);
+            },
+            cancel_flag.get());
+
+        if (res.cancelled || (cancel_flag && cancel_flag->load())) {
+            task.status = DownloadStatus::Cancelled;
+            break;
+        }
+
+        if (skipped_in_archive) {
+            task.status = DownloadStatus::Skipped;
+            task.progress_percent = 100.0;
+            break;
+        }
+
+        if (res.started && res.exit_code == 0) {
+            task.status = DownloadStatus::Completed;
+            task.progress_percent = 100.0;
+            task.eta = "00:00";
+            break;
+        }
+
+        task.status = DownloadStatus::Failed;
+        task.error_message = "yt-dlp exited with code " + std::to_string(res.exit_code);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto& t : tasks_) {
+            if (t.id == task_id) {
+                t = task;
+                break;
+            }
+        }
+    }
+
+    HistoryEntry entry;
+    entry.timestamp = HistoryManager::CurrentTimestamp();
+    entry.url = task.url;
+    entry.title = task.title;
+    entry.output_dir = task.output_dir;
+    entry.status = DownloadStatusToString(task.status);
+    HistoryManager::Append(entry);
+
+    NotifyTask(task);
+}
+
+} /* namespace musicdl */

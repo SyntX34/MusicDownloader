@@ -1,0 +1,641 @@
+#include "mainwindow.hpp"
+#include "theme.hpp"
+
+#include "musicdl/dependencies.hpp"
+#include "musicdl/history.hpp"
+#include "musicdl/settings.hpp"
+#include "musicdl/warp.hpp"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QIcon>
+#include <QMessageBox>
+#include <QMetaObject>
+#include <QScrollArea>
+#include <QUrl>
+
+#include <thread>
+
+namespace musicdl {
+
+MainWindow::MainWindow(QWidget* parent)
+    : QMainWindow(parent),
+      settings_(SettingsManager::Load()),
+      downloader_(std::make_unique<Downloader>(settings_)) {
+
+    setWindowTitle(QString("MusicDownloader v%1").arg(MUSICDL_VERSION));
+    setWindowIcon(QIcon(":/icons/app_icon.svg"));
+    resize(1080, 720);
+    setMinimumSize(860, 580);
+
+    SetupUi();
+    ApplyTheme(QString::fromStdString(settings_.theme));
+
+    downloader_->SetTaskCallback([this](const DownloadTask& task) {
+        QMetaObject::invokeMethod(this, [this, task]() {
+            UpdateTaskRow(task);
+            if (task.status == DownloadStatus::Completed ||
+                task.status == DownloadStatus::Failed ||
+                task.status == DownloadStatus::Skipped) {
+                RefreshHistoryTable();
+            }
+        }, Qt::QueuedConnection);
+    });
+
+    net_timer_ = new QTimer(this);
+    connect(net_timer_, &QTimer::timeout, this, &MainWindow::HandleRefreshNetwork);
+    if (settings_.network_refresh_seconds > 0) {
+        net_timer_->start(settings_.network_refresh_seconds * 1000);
+    }
+
+    RefreshHistoryTable();
+    RefreshDependencies();
+    HandleRefreshNetwork();
+}
+
+MainWindow::~MainWindow() = default;
+
+void MainWindow::SetupUi() {
+    auto* central = new QWidget(this);
+    central->setObjectName("centralWidget");
+    setCentralWidget(central);
+
+    auto* root = new QHBoxLayout(central);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+
+    /* Sidebar */
+    auto* sidebar = new QFrame(central);
+    sidebar->setObjectName("sidebar");
+    sidebar->setFixedWidth(220);
+    auto* side_layout = new QVBoxLayout(sidebar);
+    side_layout->setContentsMargins(16, 20, 16, 20);
+    side_layout->setSpacing(8);
+
+    auto* title = new QLabel("MusicDownloader", sidebar);
+    title->setObjectName("appTitle");
+    side_layout->addWidget(title);
+
+    auto* subtitle = new QLabel(QString("v%1  |  MP3 320 kbps").arg(MUSICDL_VERSION), sidebar);
+    subtitle->setObjectName("mutedLabel");
+    side_layout->addWidget(subtitle);
+    side_layout->addSpacing(16);
+
+    auto make_nav = [&](const QString& text, int idx) {
+        auto* btn = new QPushButton(text, sidebar);
+        btn->setObjectName("navButton");
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QPushButton::clicked, this, [this, idx]() { SwitchPage(idx); });
+        side_layout->addWidget(btn);
+        return btn;
+    };
+
+    nav_downloads_ = make_nav("Downloads", 0);
+    nav_network_ = make_nav("Network & WARP", 1);
+    nav_history_ = make_nav("History", 2);
+    nav_settings_ = make_nav("Settings", 3);
+
+    side_layout->addStretch();
+
+    sidebar_warp_badge_ = new QLabel("WARP: Checking...", sidebar);
+    sidebar_warp_badge_->setWordWrap(true);
+    sidebar_warp_badge_->setStyleSheet("padding: 8px 10px; border-radius: 8px; background-color: #1e293b; color: #94a3b8; font-weight: 600;");
+    side_layout->addWidget(sidebar_warp_badge_);
+
+    root->addWidget(sidebar);
+
+    /* Stacked main pages */
+    pages_ = new QStackedWidget(central);
+    pages_->addWidget(BuildDownloadsPage());
+    pages_->addWidget(BuildNetworkPage());
+    pages_->addWidget(BuildHistoryPage());
+    pages_->addWidget(BuildSettingsPage());
+    root->addWidget(pages_, 1);
+
+    SwitchPage(0);
+}
+
+QWidget* MainWindow::BuildDownloadsPage() {
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(24, 24, 24, 24);
+    layout->setSpacing(16);
+
+    auto* header = new QLabel("Download Music");
+    header->setObjectName("pageHeader");
+    layout->addWidget(header);
+
+    auto* sub = new QLabel("Supports YouTube, Spotify, Facebook, Instagram, SoundCloud, TikTok, and more. Download only authorized content.");
+    sub->setObjectName("mutedLabel");
+    sub->setWordWrap(true);
+    layout->addWidget(sub);
+
+    /* Input card */
+    auto* input_card = new QFrame();
+    input_card->setObjectName("card");
+    auto* card_layout = new QVBoxLayout(input_card);
+    card_layout->setContentsMargins(16, 16, 16, 16);
+    card_layout->setSpacing(10);
+
+    url_input_ = new QPlainTextEdit();
+    url_input_->setPlaceholderText("Paste one or more URLs (one per line)...");
+    url_input_->setFixedHeight(88);
+    card_layout->addWidget(url_input_);
+
+    auto* controls = new QHBoxLayout();
+    playlist_checkbox_ = new QCheckBox("Download full playlist");
+    controls->addWidget(playlist_checkbox_);
+    controls->addStretch();
+
+    auto* paste_btn = new QPushButton("Paste Clipboard");
+    connect(paste_btn, &QPushButton::clicked, this, &MainWindow::HandlePasteClipboard);
+    controls->addWidget(paste_btn);
+
+    auto* download_btn = new QPushButton("Download MP3 (320 kbps)");
+    download_btn->setObjectName("primaryButton");
+    connect(download_btn, &QPushButton::clicked, this, &MainWindow::HandleStartDownload);
+    controls->addWidget(download_btn);
+
+    card_layout->addLayout(controls);
+    layout->addWidget(input_card);
+
+    /* Queue header */
+    auto* q_header_row = new QHBoxLayout();
+    auto* q_label = new QLabel("Download Queue");
+    q_label->setStyleSheet("font-size: 15px; font-weight: 600;");
+    q_header_row->addWidget(q_label);
+    q_header_row->addStretch();
+
+    auto* cancel_all_btn = new QPushButton("Cancel All");
+    cancel_all_btn->setObjectName("dangerButton");
+    connect(cancel_all_btn, &QPushButton::clicked, this, [this]() { downloader_->CancelAll(); });
+    q_header_row->addWidget(cancel_all_btn);
+    layout->addLayout(q_header_row);
+
+    /* Scrollable queue */
+    auto* scroll = new QScrollArea();
+    scroll->setWidgetResizable(true);
+    auto* queue_container = new QWidget();
+    queue_layout_ = new QVBoxLayout(queue_container);
+    queue_layout_->setContentsMargins(0, 0, 0, 0);
+    queue_layout_->setSpacing(10);
+
+    queue_empty_label_ = new QLabel("No downloads in queue yet.");
+    queue_empty_label_->setObjectName("mutedLabel");
+    queue_empty_label_->setAlignment(Qt::AlignCenter);
+    queue_layout_->addWidget(queue_empty_label_);
+    queue_layout_->addStretch();
+
+    scroll->setWidget(queue_container);
+    layout->addWidget(scroll, 1);
+
+    return page;
+}
+
+QWidget* MainWindow::BuildNetworkPage() {
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(24, 24, 24, 24);
+    layout->setSpacing(16);
+
+    auto* top_row = new QHBoxLayout();
+    auto* header = new QLabel("Network & Cloudflare WARP");
+    header->setObjectName("pageHeader");
+    top_row->addWidget(header);
+    top_row->addStretch();
+
+    net_refresh_btn_ = new QPushButton("Refresh Now");
+    net_refresh_btn_->setObjectName("primaryButton");
+    connect(net_refresh_btn_, &QPushButton::clicked, this, &MainWindow::HandleRefreshNetwork);
+    top_row->addWidget(net_refresh_btn_);
+    layout->addLayout(top_row);
+
+    auto* sub = new QLabel("Read-only network inspection via local warp-cli and Cloudflare trace. Network settings are never modified.");
+    sub->setObjectName("mutedLabel");
+    sub->setWordWrap(true);
+    layout->addWidget(sub);
+
+    auto* card = new QFrame();
+    card->setObjectName("card");
+    auto* form = new QFormLayout(card);
+    form->setContentsMargins(20, 20, 20, 20);
+    form->setSpacing(14);
+
+    net_warp_value_ = new QLabel("Checking...");
+    net_warp_value_->setStyleSheet("font-weight: 700; font-size: 14px;");
+    net_ipv4_value_ = new QLabel("...");
+    net_ipv6_value_ = new QLabel("...");
+    net_country_value_ = new QLabel("...");
+    net_isp_value_ = new QLabel("...");
+
+    form->addRow("WARP Status:", net_warp_value_);
+    form->addRow("Public IPv4:", net_ipv4_value_);
+    form->addRow("Public IPv6:", net_ipv6_value_);
+    form->addRow("Approximate Country:", net_country_value_);
+    form->addRow("ISP:", net_isp_value_);
+
+    layout->addWidget(card);
+
+    net_note_label_ = new QLabel("");
+    net_note_label_->setObjectName("mutedLabel");
+    net_note_label_->setWordWrap(true);
+    layout->addWidget(net_note_label_);
+    layout->addStretch();
+
+    return page;
+}
+
+QWidget* MainWindow::BuildHistoryPage() {
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(24, 24, 24, 24);
+    layout->setSpacing(16);
+
+    auto* top_row = new QHBoxLayout();
+    auto* header = new QLabel("Download History");
+    header->setObjectName("pageHeader");
+    top_row->addWidget(header);
+    top_row->addStretch();
+
+    auto* open_dir_btn = new QPushButton("Open Music Folder");
+    connect(open_dir_btn, &QPushButton::clicked, this, [this]() {
+        SettingsManager::EnsureOutputDirectory(settings_.output_dir);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(settings_.output_dir)));
+    });
+    top_row->addWidget(open_dir_btn);
+
+    auto* clear_btn = new QPushButton("Clear History");
+    clear_btn->setObjectName("dangerButton");
+    connect(clear_btn, &QPushButton::clicked, this, &MainWindow::HandleClearHistory);
+    top_row->addWidget(clear_btn);
+    layout->addLayout(top_row);
+
+    history_table_ = new QTableWidget(0, 4);
+    history_table_->setHorizontalHeaderLabels({"Timestamp", "Title", "Status", "URL"});
+    history_table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    history_table_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
+    history_table_->setAlternatingRowColors(true);
+    history_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    history_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    layout->addWidget(history_table_, 1);
+
+    return page;
+}
+
+QWidget* MainWindow::BuildSettingsPage() {
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(24, 24, 24, 24);
+    layout->setSpacing(16);
+
+    auto* header = new QLabel("Settings & Dependencies");
+    header->setObjectName("pageHeader");
+    layout->addWidget(header);
+
+    /* General settings card */
+    auto* settings_card = new QFrame();
+    settings_card->setObjectName("card");
+    auto* form = new QFormLayout(settings_card);
+    form->setContentsMargins(20, 20, 20, 20);
+    form->setSpacing(12);
+
+    auto* dir_row = new QHBoxLayout();
+    output_dir_edit_ = new QLineEdit(QString::fromStdString(settings_.output_dir));
+    auto* browse_btn = new QPushButton("Browse...");
+    connect(browse_btn, &QPushButton::clicked, this, &MainWindow::HandleBrowseOutputDir);
+    dir_row->addWidget(output_dir_edit_, 1);
+    dir_row->addWidget(browse_btn);
+    form->addRow("Output Directory:", dir_row);
+
+    theme_combo_ = new QComboBox();
+    theme_combo_->addItems({"dark", "light"});
+    theme_combo_->setCurrentText(QString::fromStdString(settings_.theme));
+    connect(theme_combo_, &QComboBox::currentTextChanged, this, &MainWindow::HandleThemeChanged);
+    form->addRow("Theme:", theme_combo_);
+
+    dup_check_ = new QCheckBox("Prevent duplicate downloads");
+    dup_check_->setChecked(settings_.prevent_duplicates);
+    form->addRow("", dup_check_);
+
+    meta_check_ = new QCheckBox("Embed artist, title, and album metadata");
+    meta_check_->setChecked(settings_.embed_metadata);
+    form->addRow("", meta_check_);
+
+    thumb_check_ = new QCheckBox("Embed cover artwork when available");
+    thumb_check_->setChecked(settings_.embed_thumbnail);
+    form->addRow("", thumb_check_);
+
+    retries_spin_ = new QSpinBox();
+    retries_spin_->setRange(0, 5);
+    retries_spin_->setValue(settings_.max_retries);
+    form->addRow("Max Retries:", retries_spin_);
+
+    refresh_spin_ = new QSpinBox();
+    refresh_spin_->setRange(0, 600);
+    refresh_spin_->setSuffix(" sec (0 = manual)");
+    refresh_spin_->setValue(settings_.network_refresh_seconds);
+    form->addRow("Network Auto-Refresh:", refresh_spin_);
+
+    auto* quality_note = new QLabel("Audio output defaults to MP3 at 320 kbps. Note: transcoding lower-bitrate source streams to 320 kbps does not increase their original audio quality.");
+    quality_note->setObjectName("mutedLabel");
+    quality_note->setWordWrap(true);
+    form->addRow("Audio Quality:", quality_note);
+
+    auto* save_btn = new QPushButton("Save Settings");
+    save_btn->setObjectName("primaryButton");
+    connect(save_btn, &QPushButton::clicked, this, &MainWindow::HandleSaveSettings);
+    form->addRow("", save_btn);
+
+    layout->addWidget(settings_card);
+
+    /* Dependencies card */
+    auto* dep_card = new QFrame();
+    dep_card->setObjectName("card");
+    auto* dep_layout = new QFormLayout(dep_card);
+    dep_layout->setContentsMargins(20, 20, 20, 20);
+    dep_layout->setSpacing(10);
+
+    dep_ytdlp_label_ = new QLabel("Checking...");
+    dep_ffmpeg_label_ = new QLabel("Checking...");
+    dep_warp_label_ = new QLabel("Checking...");
+    dep_ytdlp_label_->setWordWrap(true);
+    dep_ffmpeg_label_->setWordWrap(true);
+    dep_warp_label_->setWordWrap(true);
+
+    dep_layout->addRow("yt-dlp:", dep_ytdlp_label_);
+    dep_layout->addRow("FFmpeg:", dep_ffmpeg_label_);
+    dep_layout->addRow("warp-cli (optional):", dep_warp_label_);
+
+    auto* dep_btns = new QHBoxLayout();
+    auto* recheck_btn = new QPushButton("Re-check Dependencies");
+    connect(recheck_btn, &QPushButton::clicked, this, [this]() { RefreshDependencies(); });
+    update_ytdlp_btn_ = new QPushButton("Update yt-dlp");
+    update_ytdlp_btn_->setObjectName("primaryButton");
+    connect(update_ytdlp_btn_, &QPushButton::clicked, this, &MainWindow::HandleUpdateYtDlp);
+    dep_btns->addWidget(recheck_btn);
+    dep_btns->addWidget(update_ytdlp_btn_);
+    dep_btns->addStretch();
+    dep_layout->addRow("", dep_btns);
+
+    layout->addWidget(dep_card);
+    layout->addStretch();
+
+    return page;
+}
+
+void MainWindow::SwitchPage(int index) {
+    pages_->setCurrentIndex(index);
+    QPushButton* btns[] = {nav_downloads_, nav_network_, nav_history_, nav_settings_};
+    for (int i = 0; i < 4; ++i) {
+        btns[i]->setProperty("active", i == index);
+        btns[i]->style()->unpolish(btns[i]);
+        btns[i]->style()->polish(btns[i]);
+    }
+}
+
+void MainWindow::ApplyTheme(const QString& theme_name) {
+    qApp->setStyleSheet(ThemeManager::StylesheetFor(theme_name));
+}
+
+void MainWindow::HandleThemeChanged(const QString& theme) {
+    settings_.theme = theme.toStdString();
+    ApplyTheme(theme);
+    SettingsManager::Save(settings_);
+}
+
+void MainWindow::HandlePasteClipboard() {
+    QString text = QApplication::clipboard()->text().trimmed();
+    if (text.isEmpty()) {
+        return;
+    }
+    if (!url_input_->toPlainText().trimmed().isEmpty()) {
+        url_input_->appendPlainText(text);
+    } else {
+        url_input_->setPlainText(text);
+    }
+}
+
+void MainWindow::HandleStartDownload() {
+    QString raw = url_input_->toPlainText();
+    QStringList lines = raw.split('\n', Qt::SkipEmptyParts);
+    std::vector<std::string> urls;
+    for (const QString& line : lines) {
+        QString trimmed = line.trimmed();
+        if (!trimmed.isEmpty()) {
+            urls.push_back(trimmed.toStdString());
+        }
+    }
+    if (urls.empty()) {
+        QMessageBox::information(this, "No URL", "Please enter or paste at least one URL.");
+        return;
+    }
+
+    downloader_->EnqueueMultiple(urls, playlist_checkbox_->isChecked(), settings_.output_dir);
+    url_input_->clear();
+}
+
+void MainWindow::UpdateTaskRow(const DownloadTask& task) {
+    if (queue_empty_label_) {
+        queue_empty_label_->hide();
+    }
+
+    auto it = queue_rows_.find(task.id);
+    if (it == queue_rows_.end()) {
+        QueueRowWidgets row;
+        row.container = new QFrame();
+        row.container->setObjectName("card");
+        auto* vbox = new QVBoxLayout(row.container);
+        vbox->setContentsMargins(14, 12, 14, 12);
+        vbox->setSpacing(6);
+
+        auto* top = new QHBoxLayout();
+        row.title_label = new QLabel(QString::fromStdString(task.title));
+        row.title_label->setStyleSheet("font-weight: 600;");
+        row.title_label->setWordWrap(true);
+        top->addWidget(row.title_label, 1);
+
+        row.retry_btn = new QPushButton("Retry");
+        row.retry_btn->hide();
+        uint64_t tid = task.id;
+        connect(row.retry_btn, &QPushButton::clicked, this, [this, tid]() {
+            downloader_->RetryTask(tid);
+        });
+        top->addWidget(row.retry_btn);
+
+        row.cancel_btn = new QPushButton("Cancel");
+        row.cancel_btn->setObjectName("dangerButton");
+        connect(row.cancel_btn, &QPushButton::clicked, this, [this, tid]() {
+            downloader_->CancelTask(tid);
+        });
+        top->addWidget(row.cancel_btn);
+        vbox->addLayout(top);
+
+        row.progress_bar = new QProgressBar();
+        row.progress_bar->setRange(0, 100);
+        vbox->addWidget(row.progress_bar);
+
+        row.meta_label = new QLabel();
+        row.meta_label->setObjectName("mutedLabel");
+        vbox->addWidget(row.meta_label);
+
+        /* Insert above the trailing stretch */
+        queue_layout_->insertWidget(queue_layout_->count() - 1, row.container);
+        it = queue_rows_.emplace(task.id, row).first;
+    }
+
+    auto& row = it->second;
+    row.title_label->setText(QString::fromStdString(task.title));
+    row.progress_bar->setValue(static_cast<int>(task.progress_percent));
+
+    QString status_str = QString::fromStdString(DownloadStatusToString(task.status));
+    QString meta = status_str;
+    if (!task.speed.empty()) {
+        meta += "  |  " + QString::fromStdString(task.speed);
+    }
+    if (!task.file_size.empty()) {
+        meta += "  |  " + QString::fromStdString(task.file_size);
+    }
+    if (!task.eta.empty()) {
+        meta += "  |  ETA " + QString::fromStdString(task.eta);
+    }
+    if (!task.error_message.empty()) {
+        meta += "  |  " + QString::fromStdString(task.error_message);
+    }
+    row.meta_label->setText(meta);
+
+    bool active = (task.status == DownloadStatus::Queued ||
+                   task.status == DownloadStatus::Downloading ||
+                   task.status == DownloadStatus::Converting);
+    row.cancel_btn->setVisible(active);
+    row.retry_btn->setVisible(task.status == DownloadStatus::Failed || task.status == DownloadStatus::Cancelled);
+}
+
+void MainWindow::HandleRefreshNetwork() {
+    net_refresh_btn_->setEnabled(false);
+    net_refresh_btn_->setText("Refreshing...");
+
+    std::thread([this]() {
+        NetworkInfo info = WarpDetector::InspectNetwork();
+        QMetaObject::invokeMethod(this, [this, info]() {
+            UpdateNetworkDisplay(info);
+            net_refresh_btn_->setEnabled(true);
+            net_refresh_btn_->setText("Refresh Now");
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void MainWindow::UpdateNetworkDisplay(const NetworkInfo& info) {
+    QString status = QString::fromStdString(WarpStatusToString(info.warp_status));
+    net_warp_value_->setText(status);
+    net_ipv4_value_->setText(QString::fromStdString(info.ipv4));
+    net_ipv6_value_->setText(QString::fromStdString(info.ipv6));
+    net_country_value_->setText(QString::fromStdString(info.country));
+    net_isp_value_->setText(QString::fromStdString(info.isp));
+    net_note_label_->setText(QString::fromStdString(info.error_message));
+
+    if (info.warp_status == WarpStatus::Connected) {
+        sidebar_warp_badge_->setText("WARP: Connected");
+        sidebar_warp_badge_->setStyleSheet("padding: 8px 10px; border-radius: 8px; background-color: #064e3b; color: #6ee7b7; font-weight: 600;");
+    } else if (info.warp_status == WarpStatus::Disconnected) {
+        sidebar_warp_badge_->setText("WARP: Disconnected");
+        sidebar_warp_badge_->setStyleSheet("padding: 8px 10px; border-radius: 8px; background-color: #7f1d1d; color: #fca5a5; font-weight: 600;");
+    } else {
+        sidebar_warp_badge_->setText("WARP: Unknown");
+        sidebar_warp_badge_->setStyleSheet("padding: 8px 10px; border-radius: 8px; background-color: #334155; color: #cbd5e1; font-weight: 600;");
+    }
+}
+
+void MainWindow::RefreshHistoryTable() {
+    auto entries = HistoryManager::Load();
+    history_table_->setRowCount(static_cast<int>(entries.size()));
+    for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
+        const auto& e = entries[entries.size() - 1 - i];
+        history_table_->setItem(i, 0, new QTableWidgetItem(QString::fromStdString(e.timestamp)));
+        history_table_->setItem(i, 1, new QTableWidgetItem(QString::fromStdString(e.title)));
+        history_table_->setItem(i, 2, new QTableWidgetItem(QString::fromStdString(e.status)));
+        history_table_->setItem(i, 3, new QTableWidgetItem(QString::fromStdString(e.url)));
+    }
+}
+
+void MainWindow::HandleClearHistory() {
+    HistoryManager::Clear();
+    RefreshHistoryTable();
+}
+
+void MainWindow::HandleBrowseOutputDir() {
+    QString dir = QFileDialog::getExistingDirectory(this, "Select Download Directory", output_dir_edit_->text());
+    if (!dir.isEmpty()) {
+        output_dir_edit_->setText(dir);
+    }
+}
+
+void MainWindow::HandleSaveSettings() {
+    settings_.output_dir = output_dir_edit_->text().trimmed().toStdString();
+    settings_.prevent_duplicates = dup_check_->isChecked();
+    settings_.embed_metadata = meta_check_->isChecked();
+    settings_.embed_thumbnail = thumb_check_->isChecked();
+    settings_.max_retries = retries_spin_->value();
+    settings_.network_refresh_seconds = refresh_spin_->value();
+    settings_.theme = theme_combo_->currentText().toStdString();
+
+    SettingsManager::Save(settings_);
+    downloader_->UpdateSettings(settings_);
+
+    if (settings_.network_refresh_seconds > 0) {
+        net_timer_->start(settings_.network_refresh_seconds * 1000);
+    } else {
+        net_timer_->stop();
+    }
+
+    QMessageBox::information(this, "Settings Saved", "Your settings have been saved.");
+}
+
+void MainWindow::RefreshDependencies() {
+    std::thread([this]() {
+        auto ytdlp = DependencyManager::CheckYtDlp();
+        auto ffmpeg = DependencyManager::CheckFfmpeg();
+        auto warp = DependencyManager::CheckWarpCli();
+
+        QMetaObject::invokeMethod(this, [this, ytdlp, ffmpeg, warp]() {
+            auto format = [](const DependencyInfo& d) {
+                if (d.found) {
+                    return QString("Installed (%1)").arg(QString::fromStdString(d.version));
+                }
+                return QString("Missing - %1").arg(QString::fromStdString(d.install_hint));
+            };
+            dep_ytdlp_label_->setText(format(ytdlp));
+            dep_ffmpeg_label_->setText(format(ffmpeg));
+            dep_warp_label_->setText(format(warp));
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void MainWindow::HandleUpdateYtDlp() {
+    update_ytdlp_btn_->setEnabled(false);
+    update_ytdlp_btn_->setText("Updating...");
+
+    std::thread([this]() {
+        std::string last_msg;
+        bool ok = DependencyManager::UpdateYtDlp([&](const std::string& line) {
+            last_msg = line;
+        });
+        QMetaObject::invokeMethod(this, [this, ok, last_msg]() {
+            update_ytdlp_btn_->setEnabled(true);
+            update_ytdlp_btn_->setText("Update yt-dlp");
+            RefreshDependencies();
+            QMessageBox::information(
+                this,
+                "yt-dlp Update",
+                ok ? QString("yt-dlp update finished.\n%1").arg(QString::fromStdString(last_msg))
+                   : "Failed to update yt-dlp. Ensure yt-dlp is installed and writable.");
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+} /* namespace musicdl */
