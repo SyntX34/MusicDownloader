@@ -430,13 +430,18 @@ QWidget* MainWindow::BuildSettingsPage() {
     retries_spin_ = new QSpinBox();
     retries_spin_->setRange(0, 5);
     retries_spin_->setValue(settings_.max_retries);
+    retries_spin_->setMinimumHeight(36);
+    retries_spin_->setMinimumWidth(120);
     form->addRow("Max Retries:", retries_spin_);
 
     auto* conc_row = new QHBoxLayout();
     concurrent_spin_ = new QSpinBox();
     concurrent_spin_->setRange(1, 10);
     concurrent_spin_->setValue(settings_.max_concurrent_downloads);
+    concurrent_spin_->setMinimumHeight(36);
+    concurrent_spin_->setMinimumWidth(120);
     benchmark_btn_ = new QPushButton("Benchmark && Auto-Set");
+    benchmark_btn_->setMinimumHeight(36);
     connect(benchmark_btn_, &QPushButton::clicked, this, &MainWindow::HandleRunBenchmark);
     conc_row->addWidget(concurrent_spin_);
     conc_row->addWidget(benchmark_btn_);
@@ -452,6 +457,8 @@ QWidget* MainWindow::BuildSettingsPage() {
     refresh_spin_->setRange(0, 600);
     refresh_spin_->setSuffix(" sec (0 = manual)");
     refresh_spin_->setValue(settings_.network_refresh_seconds);
+    refresh_spin_->setMinimumHeight(36);
+    refresh_spin_->setMinimumWidth(220);
     form->addRow("Network Auto-Refresh:", refresh_spin_);
 
     /* System startup, service & auth controls */

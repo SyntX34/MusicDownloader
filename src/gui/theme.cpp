@@ -66,9 +66,23 @@ QString ThemeManager::DarkStylesheet() {
             color: #f8fafc;
             border: 1px solid #2d3c56;
             border-radius: 9px;
-            padding: 8px 12px;
+            padding: 6px 12px;
+            min-height: 24px;
             selection-background-color: #4f46e5;
             selection-color: #ffffff;
+        }
+        QSpinBox {
+            min-height: 34px;
+            padding: 4px 10px;
+            font-size: 13.5px;
+        }
+        QSpinBox::up-button, QSpinBox::down-button {
+            width: 24px;
+            border: none;
+            background-color: #1e293b;
+        }
+        QSpinBox::up-button:hover, QSpinBox::down-button:hover {
+            background-color: #334155;
         }
         QLineEdit:hover, QPlainTextEdit:hover, QComboBox:hover, QSpinBox:hover {
             border: 1px solid #475569;
@@ -259,9 +273,23 @@ QString ThemeManager::LightStylesheet() {
             color: #0f172a;
             border: 1px solid #cbd5e1;
             border-radius: 9px;
-            padding: 8px 12px;
+            padding: 6px 12px;
+            min-height: 24px;
             selection-background-color: #4f46e5;
             selection-color: #ffffff;
+        }
+        QSpinBox {
+            min-height: 34px;
+            padding: 4px 10px;
+            font-size: 13.5px;
+        }
+        QSpinBox::up-button, QSpinBox::down-button {
+            width: 24px;
+            border: none;
+            background-color: #f1f5f9;
+        }
+        QSpinBox::up-button:hover, QSpinBox::down-button:hover {
+            background-color: #e2e8f0;
         }
         QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus {
             border: 1.5px solid #4f46e5;
