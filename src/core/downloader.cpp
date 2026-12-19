@@ -182,7 +182,48 @@ std::string Downloader::ResolveSourceUrl(const std::string& url, std::string& ou
     return url;
 }
 
-uint64_t Downloader::Enqueue(const std::string& url, bool is_playlist, const std::string& custom_output_dir) {
+std::vector<std::pair<std::string, std::string>> Downloader::ExpandPlaylist(const std::string& playlist_url) {
+    std::vector<std::pair<std::string, std::string>> items;
+    auto ytdlp = DependencyManager::CheckYtDlp();
+    if (!ytdlp.found || playlist_url.empty()) {
+        return items;
+    }
+
+    auto res = ProcessRunner::Run(ytdlp.path, {
+        "--flat-playlist",
+        "--yes-playlist",
+        "--ignore-errors",
+        "--no-warnings",
+        "--print", "%(webpage_url)s|%(title)s",
+        playlist_url
+    });
+
+    if (!res.started) {
+        return items;
+    }
+
+    std::istringstream iss(res.output);
+    std::string line;
+    while (std::getline(iss, line)) {
+        line = Trim(line);
+        if (line.empty()) {
+            continue;
+        }
+        size_t sep = line.find('|');
+        std::string track_url = (sep == std::string::npos) ? line : Trim(line.substr(0, sep));
+        std::string track_title = (sep == std::string::npos) ? "" : Trim(line.substr(sep + 1));
+        if (track_url.rfind("http://", 0) == 0 || track_url.rfind("https://", 0) == 0) {
+            items.emplace_back(track_url, track_title);
+        }
+    }
+    return items;
+}
+
+uint64_t Downloader::Enqueue(
+    const std::string& url,
+    bool is_playlist,
+    const std::string& custom_output_dir,
+    const std::string& prefilled_title) {
     std::string clean_url = Trim(url);
     if (clean_url.empty()) {
         return 0;
@@ -193,7 +234,9 @@ uint64_t Downloader::Enqueue(const std::string& url, bool is_playlist, const std
         std::lock_guard<std::mutex> lock(mutex_);
         task.id = next_id_++;
         task.url = clean_url;
-        task.title = "[" + DetectPlatform(clean_url) + "] " + clean_url;
+        task.title = prefilled_title.empty()
+            ? ("[" + DetectPlatform(clean_url) + "] " + clean_url)
+            : prefilled_title;
         task.output_dir = custom_output_dir.empty() ? settings_.output_dir : custom_output_dir;
         task.is_playlist = is_playlist;
         task.status = DownloadStatus::Queued;
@@ -215,6 +258,18 @@ std::vector<uint64_t> Downloader::EnqueueMultiple(
     const std::string& custom_output_dir) {
     std::vector<uint64_t> ids;
     for (const auto& url : urls) {
+        if (is_playlist) {
+            auto tracks = ExpandPlaylist(url);
+            if (!tracks.empty()) {
+                for (const auto& t : tracks) {
+                    uint64_t id = Enqueue(t.first, false, custom_output_dir, t.second);
+                    if (id != 0) {
+                        ids.push_back(id);
+                    }
+                }
+                continue;
+            }
+        }
         uint64_t id = Enqueue(url, is_playlist, custom_output_dir);
         if (id != 0) {
             ids.push_back(id);

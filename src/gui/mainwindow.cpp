@@ -616,8 +616,23 @@ void MainWindow::HandleStartDownload() {
     SettingsManager::Save(settings_);
     downloader_->UpdateSettings(settings_);
 
-    downloader_->EnqueueMultiple(urls, playlist_checkbox_->isChecked(), settings_.output_dir);
+    bool is_playlist = playlist_checkbox_->isChecked();
+    std::string out_dir = settings_.output_dir;
     url_input_->clear();
+
+    if (is_playlist) {
+        dl_start_btn_->setEnabled(false);
+        dl_start_btn_->setText("Extracting playlist...");
+        std::thread([this, urls, out_dir]() {
+            downloader_->EnqueueMultiple(urls, true, out_dir);
+            QMetaObject::invokeMethod(this, [this]() {
+                dl_start_btn_->setEnabled(true);
+                HandleMediaModeChanged();
+            }, Qt::QueuedConnection);
+        }).detach();
+    } else {
+        downloader_->EnqueueMultiple(urls, false, out_dir);
+    }
 }
 
 void MainWindow::UpdateTaskRow(const DownloadTask& task) {
