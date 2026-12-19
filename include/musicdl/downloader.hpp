@@ -30,11 +30,21 @@ public:
     void SetLogCallback(LogCallback cb);
 
     /* Enqueues a single URL or playlist and returns the assigned task ID. */
-    uint64_t Enqueue(const std::string& url, bool is_playlist = false, const std::string& custom_output_dir = "", const std::string& prefilled_title = "");
+    uint64_t Enqueue(
+        const std::string& url,
+        bool is_playlist = false,
+        const std::string& custom_output_dir = "",
+        const std::string& prefilled_title = "",
+        const std::string& prefilled_thumb = "");
     std::vector<uint64_t> EnqueueMultiple(const std::vector<std::string>& urls, bool is_playlist = false, const std::string& custom_output_dir = "");
 
-    /* Extracts individual {url, title} entries from a playlist URL using yt-dlp --flat-playlist. */
-    static std::vector<std::pair<std::string, std::string>> ExpandPlaylist(const std::string& playlist_url);
+    /* Extracts individual {url, title, thumbnail_url} entries from a playlist URL using yt-dlp --flat-playlist. */
+    struct PlaylistItem {
+        std::string url;
+        std::string title;
+        std::string thumbnail_url;
+    };
+    static std::vector<PlaylistItem> ExpandPlaylist(const std::string& playlist_url);
 
     bool CancelTask(uint64_t task_id);
     void CancelAll();

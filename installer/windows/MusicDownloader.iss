@@ -2,7 +2,7 @@
 ; Developed by SyntX34 - Copyright (C) 2026 SyntX34
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.5.0"
+  #define MyAppVersion "1.6.0"
 #endif
 #ifndef MyVariant
   #define MyVariant "GUI"

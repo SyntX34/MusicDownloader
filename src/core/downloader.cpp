@@ -87,6 +87,24 @@ std::vector<std::string> Split(const std::string& s, char delim) {
     return parts;
 }
 
+std::string DeriveYouTubeThumb(const std::string& url) {
+    auto extract_id = [](const std::string& s, const std::string& marker) -> std::string {
+        size_t pos = s.find(marker);
+        if (pos == std::string::npos) return {};
+        pos += marker.size();
+        size_t end = s.find_first_of("&?/#", pos);
+        std::string id = (end == std::string::npos) ? s.substr(pos) : s.substr(pos, end - pos);
+        return (id.size() == 11) ? id : std::string{};
+    };
+    std::string id = extract_id(url, "v=");
+    if (id.empty()) id = extract_id(url, "youtu.be/");
+    if (id.empty()) id = extract_id(url, "/shorts/");
+    if (!id.empty()) {
+        return "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg";
+    }
+    return {};
+}
+
 } /* namespace */
 
 Downloader::Downloader(const AppSettings& settings)
@@ -182,8 +200,8 @@ std::string Downloader::ResolveSourceUrl(const std::string& url, std::string& ou
     return url;
 }
 
-std::vector<std::pair<std::string, std::string>> Downloader::ExpandPlaylist(const std::string& playlist_url) {
-    std::vector<std::pair<std::string, std::string>> items;
+std::vector<Downloader::PlaylistItem> Downloader::ExpandPlaylist(const std::string& playlist_url) {
+    std::vector<PlaylistItem> items;
     auto ytdlp = DependencyManager::CheckYtDlp();
     if (!ytdlp.found || playlist_url.empty()) {
         return items;
@@ -194,7 +212,8 @@ std::vector<std::pair<std::string, std::string>> Downloader::ExpandPlaylist(cons
         "--yes-playlist",
         "--ignore-errors",
         "--no-warnings",
-        "--print", "%(webpage_url)s|%(title)s",
+        "--encoding", "utf-8",
+        "--print", "%(webpage_url)s|%(title)s|%(thumbnail)s",
         playlist_url
     });
 
@@ -209,11 +228,16 @@ std::vector<std::pair<std::string, std::string>> Downloader::ExpandPlaylist(cons
         if (line.empty()) {
             continue;
         }
-        size_t sep = line.find('|');
-        std::string track_url = (sep == std::string::npos) ? line : Trim(line.substr(0, sep));
-        std::string track_title = (sep == std::string::npos) ? "" : Trim(line.substr(sep + 1));
+        auto parts = Split(line, '|');
+        if (parts.empty()) continue;
+        std::string track_url = parts[0];
+        std::string track_title = (parts.size() >= 2 && parts[1] != "NA") ? parts[1] : "";
+        std::string track_thumb = (parts.size() >= 3 && parts[2] != "NA") ? parts[2] : "";
+        if (track_thumb.empty()) {
+            track_thumb = DeriveYouTubeThumb(track_url);
+        }
         if (track_url.rfind("http://", 0) == 0 || track_url.rfind("https://", 0) == 0) {
-            items.emplace_back(track_url, track_title);
+            items.push_back({track_url, track_title, track_thumb});
         }
     }
     return items;
@@ -223,7 +247,8 @@ uint64_t Downloader::Enqueue(
     const std::string& url,
     bool is_playlist,
     const std::string& custom_output_dir,
-    const std::string& prefilled_title) {
+    const std::string& prefilled_title,
+    const std::string& prefilled_thumb) {
     std::string clean_url = Trim(url);
     if (clean_url.empty()) {
         return 0;
@@ -237,6 +262,7 @@ uint64_t Downloader::Enqueue(
         task.title = prefilled_title.empty()
             ? ("[" + DetectPlatform(clean_url) + "] " + clean_url)
             : prefilled_title;
+        task.thumbnail_url = prefilled_thumb.empty() ? DeriveYouTubeThumb(clean_url) : prefilled_thumb;
         task.output_dir = custom_output_dir.empty() ? settings_.output_dir : custom_output_dir;
         task.is_playlist = is_playlist;
         task.status = DownloadStatus::Queued;
@@ -262,7 +288,7 @@ std::vector<uint64_t> Downloader::EnqueueMultiple(
             auto tracks = ExpandPlaylist(url);
             if (!tracks.empty()) {
                 for (const auto& t : tracks) {
-                    uint64_t id = Enqueue(t.first, false, custom_output_dir, t.second);
+                    uint64_t id = Enqueue(t.url, false, custom_output_dir, t.title, t.thumbnail_url);
                     if (id != 0) {
                         ids.push_back(id);
                     }
@@ -439,6 +465,9 @@ void Downloader::ParseProgressLine(DownloadTask& task, const std::string& line) 
             if (parts.size() >= 5 && parts[4] != "NA" && !parts[4].empty()) {
                 task.title = parts[4];
             }
+            if (parts.size() >= 6 && parts[5] != "NA" && !parts[5].empty() && task.thumbnail_url.empty()) {
+                task.thumbnail_url = parts[5];
+            }
         }
         return;
     }
@@ -574,9 +603,10 @@ void Downloader::ProcessTask(uint64_t task_id) {
         "--retries", "10",
         "--newline",
         "--no-color",
+        "--encoding", "utf-8",
         "--ignore-errors",
         "--progress-template",
-        "download:MUSICDL_PROGRESS|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._total_bytes_str)s|%(progress._eta_str)s|%(info.title)s",
+        "download:MUSICDL_PROGRESS|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._total_bytes_str)s|%(progress._eta_str)s|%(info.title)s|%(info.thumbnail)s",
         "-o", out_template
     });
 

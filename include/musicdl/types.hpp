@@ -48,6 +48,7 @@ struct DownloadTask {
     std::string url;
     std::string resolved_source;
     std::string title;
+    std::string thumbnail_url;
     std::string output_dir;
     bool is_playlist = false;
     DownloadStatus status = DownloadStatus::Queued;

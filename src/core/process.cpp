@@ -155,6 +155,10 @@ ProcessResult ProcessRunner::Run(
     }
 
 #ifdef _WIN32
+    /* Ensure Python-based helpers (yt-dlp) emit pure UTF-8 instead of cp1252 '?' replacements. */
+    SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
+    SetEnvironmentVariableW(L"PYTHONIOENCODING", L"utf-8");
+
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
     sa.bInheritHandle = TRUE;

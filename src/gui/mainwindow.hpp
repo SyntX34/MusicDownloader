@@ -26,11 +26,16 @@ namespace musicdl {
 
 struct QueueRowWidgets {
     QFrame* container = nullptr;
+    QLabel* thumb_label = nullptr;
     QLabel* title_label = nullptr;
     QLabel* meta_label = nullptr;
     QProgressBar* progress_bar = nullptr;
     QPushButton* cancel_btn = nullptr;
     QPushButton* retry_btn = nullptr;
+    DownloadStatus status = DownloadStatus::Queued;
+    QString title_text;
+    QString url_text;
+    bool thumb_requested = false;
 };
 
 class MainWindow : public QMainWindow {
@@ -65,6 +70,8 @@ private:
 
     void ApplyTheme(const QString& theme_name);
     void UpdateTaskRow(const DownloadTask& task);
+    void ApplyQueueFilter();
+    void LoadThumbnailAsync(uint64_t task_id, const std::string& thumb_url);
     void UpdateNetworkDisplay(const NetworkInfo& info);
     void RefreshHistoryTable();
     void RefreshDependencies();
@@ -89,6 +96,13 @@ private:
     QComboBox* dl_sub_lang_combo_ = nullptr;
     QPushButton* dl_start_btn_ = nullptr;
     QCheckBox* playlist_checkbox_ = nullptr;
+    QLabel* queue_count_label_ = nullptr;
+    QPushButton* filter_all_btn_ = nullptr;
+    QPushButton* filter_queued_btn_ = nullptr;
+    QPushButton* filter_finished_btn_ = nullptr;
+    QPushButton* filter_failed_btn_ = nullptr;
+    QLineEdit* queue_search_edit_ = nullptr;
+    int active_queue_filter_ = 0; /* 0=All, 1=Queued/Active, 2=Finished, 3=Failed/Cancelled */
     QVBoxLayout* queue_layout_ = nullptr;
     QLabel* queue_empty_label_ = nullptr;
     std::unordered_map<uint64_t, QueueRowWidgets> queue_rows_;

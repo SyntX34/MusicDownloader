@@ -4,6 +4,7 @@
 #include "musicdl/benchmark.hpp"
 #include "musicdl/dependencies.hpp"
 #include "musicdl/history.hpp"
+#include "musicdl/network.hpp"
 #include "musicdl/process_monitor.hpp"
 #include "musicdl/settings.hpp"
 #include "musicdl/system.hpp"
@@ -20,6 +21,7 @@
 #include <QIcon>
 #include <QMessageBox>
 #include <QMetaObject>
+#include <QPixmap>
 #include <QScrollArea>
 #include <QUrl>
 
@@ -230,11 +232,11 @@ QWidget* MainWindow::BuildDownloadsPage() {
     card_layout->addLayout(controls);
     layout->addWidget(input_card);
 
-    /* Queue header */
+    /* Queue header + filter navigator */
     auto* q_header_row = new QHBoxLayout();
-    auto* q_label = new QLabel("Download Queue");
-    q_label->setStyleSheet("font-size: 15px; font-weight: 600;");
-    q_header_row->addWidget(q_label);
+    queue_count_label_ = new QLabel("Download Queue (0)");
+    queue_count_label_->setStyleSheet("font-size: 15px; font-weight: 600;");
+    q_header_row->addWidget(queue_count_label_);
     q_header_row->addStretch();
 
     auto* cancel_all_btn = new QPushButton("Cancel All");
@@ -242,6 +244,29 @@ QWidget* MainWindow::BuildDownloadsPage() {
     connect(cancel_all_btn, &QPushButton::clicked, this, [this]() { downloader_->CancelAll(); });
     q_header_row->addWidget(cancel_all_btn);
     layout->addLayout(q_header_row);
+
+    auto* filter_row = new QHBoxLayout();
+    filter_row->setSpacing(8);
+    auto make_filter_btn = [&](const QString& label, int mode) {
+        auto* btn = new QPushButton(label);
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QPushButton::clicked, this, [this, mode]() {
+            active_queue_filter_ = mode;
+            ApplyQueueFilter();
+        });
+        filter_row->addWidget(btn);
+        return btn;
+    };
+    filter_all_btn_ = make_filter_btn("All (0)", 0);
+    filter_queued_btn_ = make_filter_btn("Queued (0)", 1);
+    filter_finished_btn_ = make_filter_btn("Finished (0)", 2);
+    filter_failed_btn_ = make_filter_btn("Failed (0)", 3);
+
+    queue_search_edit_ = new QLineEdit();
+    queue_search_edit_->setPlaceholderText("Filter queue by title or URL...");
+    connect(queue_search_edit_, &QLineEdit::textChanged, this, [this]() { ApplyQueueFilter(); });
+    filter_row->addWidget(queue_search_edit_, 1);
+    layout->addLayout(filter_row);
 
     /* Scrollable queue */
     auto* scroll = new QScrollArea();
@@ -652,12 +677,23 @@ void MainWindow::UpdateTaskRow(const DownloadTask& task) {
         QueueRowWidgets row;
         row.container = new QFrame();
         row.container->setObjectName("card");
-        auto* vbox = new QVBoxLayout(row.container);
-        vbox->setContentsMargins(14, 12, 14, 12);
+        auto* hbox = new QHBoxLayout(row.container);
+        hbox->setContentsMargins(12, 10, 14, 10);
+        hbox->setSpacing(12);
+
+        row.thumb_label = new QLabel();
+        row.thumb_label->setFixedSize(64, 48);
+        row.thumb_label->setAlignment(Qt::AlignCenter);
+        row.thumb_label->setStyleSheet("background-color: #0b1120; border: 1px solid #24324a; border-radius: 8px; color: #64748b; font-size: 11px;");
+        row.thumb_label->setText("♪");
+        hbox->addWidget(row.thumb_label);
+
+        auto* vbox = new QVBoxLayout();
+        vbox->setContentsMargins(0, 0, 0, 0);
         vbox->setSpacing(6);
 
         auto* top = new QHBoxLayout();
-        row.title_label = new QLabel(QString::fromStdString(task.title));
+        row.title_label = new QLabel(QString::fromUtf8(task.title.c_str()));
         row.title_label->setStyleSheet("font-weight: 600;");
         row.title_label->setWordWrap(true);
         top->addWidget(row.title_label, 1);
@@ -686,14 +722,24 @@ void MainWindow::UpdateTaskRow(const DownloadTask& task) {
         row.meta_label->setObjectName("mutedLabel");
         vbox->addWidget(row.meta_label);
 
+        hbox->addLayout(vbox, 1);
+
         /* Insert above the trailing stretch */
         queue_layout_->insertWidget(queue_layout_->count() - 1, row.container);
         it = queue_rows_.emplace(task.id, row).first;
     }
 
     auto& row = it->second;
-    row.title_label->setText(QString::fromStdString(task.title));
+    row.status = task.status;
+    row.title_text = QString::fromUtf8(task.title.c_str());
+    row.url_text = QString::fromUtf8(task.url.c_str());
+    row.title_label->setText(row.title_text);
     row.progress_bar->setValue(static_cast<int>(task.progress_percent));
+
+    if (!row.thumb_requested && !task.thumbnail_url.empty()) {
+        row.thumb_requested = true;
+        LoadThumbnailAsync(task.id, task.thumbnail_url);
+    }
 
     QString status_str = QString::fromStdString(DownloadStatusToString(task.status));
     QString meta = status_str;
@@ -716,6 +762,83 @@ void MainWindow::UpdateTaskRow(const DownloadTask& task) {
                    task.status == DownloadStatus::Converting);
     row.cancel_btn->setVisible(active);
     row.retry_btn->setVisible(task.status == DownloadStatus::Failed || task.status == DownloadStatus::Cancelled);
+
+    ApplyQueueFilter();
+}
+
+void MainWindow::LoadThumbnailAsync(uint64_t task_id, const std::string& thumb_url) {
+    std::thread([this, task_id, thumb_url]() {
+        auto resp = NetworkClient::HttpGet(thumb_url, 6000);
+        if (!resp.ok || resp.body.empty()) {
+            return;
+        }
+        QByteArray bytes(resp.body.data(), static_cast<int>(resp.body.size()));
+        QMetaObject::invokeMethod(this, [this, task_id, bytes]() {
+            auto it = queue_rows_.find(task_id);
+            if (it == queue_rows_.end() || !it->second.thumb_label) {
+                return;
+            }
+            QPixmap pix;
+            if (pix.loadFromData(bytes)) {
+                QPixmap scaled = pix.scaled(64, 48, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+                it->second.thumb_label->setText("");
+                it->second.thumb_label->setPixmap(scaled);
+            }
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void MainWindow::ApplyQueueFilter() {
+    int total = 0;
+    int queued = 0;
+    int finished = 0;
+    int failed = 0;
+
+    QString query = queue_search_edit_ ? queue_search_edit_->text().trimmed().toLower() : QString();
+
+    for (auto& kv : queue_rows_) {
+        auto& row = kv.second;
+        ++total;
+        bool is_queued = (row.status == DownloadStatus::Queued ||
+                          row.status == DownloadStatus::Downloading ||
+                          row.status == DownloadStatus::Converting);
+        bool is_finished = (row.status == DownloadStatus::Completed ||
+                            row.status == DownloadStatus::Skipped);
+        bool is_failed = (row.status == DownloadStatus::Failed ||
+                          row.status == DownloadStatus::Cancelled);
+
+        if (is_queued) ++queued;
+        else if (is_finished) ++finished;
+        else if (is_failed) ++failed;
+
+        bool match_tab = (active_queue_filter_ == 0) ||
+                         (active_queue_filter_ == 1 && is_queued) ||
+                         (active_queue_filter_ == 2 && is_finished) ||
+                         (active_queue_filter_ == 3 && is_failed);
+
+        bool match_search = query.isEmpty() ||
+                            row.title_text.toLower().contains(query) ||
+                            row.url_text.toLower().contains(query);
+
+        row.container->setVisible(match_tab && match_search);
+    }
+
+    if (queue_count_label_) {
+        queue_count_label_->setText(QString("Download Queue (%1)").arg(total));
+    }
+    if (filter_all_btn_) filter_all_btn_->setText(QString("All (%1)").arg(total));
+    if (filter_queued_btn_) filter_queued_btn_->setText(QString("Queued (%1)").arg(queued));
+    if (filter_finished_btn_) filter_finished_btn_->setText(QString("Finished (%1)").arg(finished));
+    if (filter_failed_btn_) filter_failed_btn_->setText(QString("Failed (%1)").arg(failed));
+
+    QPushButton* fbtns[] = {filter_all_btn_, filter_queued_btn_, filter_finished_btn_, filter_failed_btn_};
+    for (int i = 0; i < 4; ++i) {
+        if (fbtns[i]) {
+            fbtns[i]->setObjectName(i == active_queue_filter_ ? "primaryButton" : "");
+            fbtns[i]->style()->unpolish(fbtns[i]);
+            fbtns[i]->style()->polish(fbtns[i]);
+        }
+    }
 }
 
 void MainWindow::HandleRefreshNetwork() {
